@@ -20,8 +20,10 @@ test -f .env && test -d db && test -f docker-compose.incetna.yml || {
 }
 compose=(docker compose -f docker-compose.incetna.yml)
 "${compose[@]}" config --quiet
+mkdir .upgrade.lock 2>/dev/null || { echo "Another upgrade may be running (.upgrade.lock exists)." >&2; exit 1; }
+scratch=""
+trap '[[ -z "$scratch" ]] || rm -rf "$scratch"; rmdir .upgrade.lock' EXIT
 scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
 curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
   "https://github.com/Incetna/tsi-dpdp-cms/archive/${ref}.tar.gz" -o "$scratch/source.tar.gz"
 mkdir "$scratch/source"
