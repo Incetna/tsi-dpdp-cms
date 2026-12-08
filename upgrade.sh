@@ -57,7 +57,7 @@ docker inspect tsi_dpdp_cms_server --format '{{.Image}}' > "$backup_dir/previous
 # Expand database variables inside the container.
 # shellcheck disable=SC2016
 "${compose[@]}" exec -T postgres_db \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/database.dump"
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/database.dump" < /dev/null
 while IFS= read -r migration; do
   [[ -n "$migration" ]] || continue
   printf 'Applying %s\n' "$migration"
