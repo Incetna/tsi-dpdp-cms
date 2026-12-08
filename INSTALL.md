@@ -1,13 +1,74 @@
 # Install and upgrade
 
-Both commands below download the latest helper script from `main`. By default,
+The commands below download the latest helper script from `main`. By default,
 they deploy the `latest` application image. No commit hash is needed in either URL.
 
-## Install latest
+## Install with automatic HTTPS
+
+Point your domain's DNS A record (and AAAA record if using IPv6) to the server.
+Allow inbound TCP ports **80 and 443** in the host firewall and cloud security
+group. Both ports must be available. Then run, replacing the example hostname:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/install.sh | \
+  TSI_DOMAIN=consent.example.com bash
+```
+
+Open `https://consent.example.com/console/setup/init.html` and complete the setup
+with the bootstrap token described below. Caddy obtains and renews the public
+certificate automatically and redirects HTTP to HTTPS. Certificate issuance
+requires working public DNS and reachability; container startup does not confirm
+that a certificate has been issued. Check with:
+
+```sh
+cd ~/tsi-dpdp-cms
+docker compose logs --tail=100 caddy
+curl -I https://consent.example.com/console/setup/init.html
+```
+
+Caddy forwards requests privately to the app. The HTTPS override removes **all**
+published app and PostgreSQL ports and configures the allowed origin and trusted
+proxy address. Caddy's certificate state is stored in persistent Docker volumes.
+Do not delete those volumes during upgrades. Its Docker subnet defaults to
+`172.30.92.0/24`, with Caddy at `172.30.92.2`; if it overlaps your infrastructure,
+set `CADDY_PROXY_SUBNET`, `CADDY_PROXY_IP`, and `CADDY_APP_IP` in `.env` to
+an unused subnet and two distinct addresses inside it before enabling HTTPS.
+The app address defaults to `172.30.92.3`.
+
+Requirements: Docker Compose v2.24.4 or newer, `curl`, `tar`, `openssl`,
+`python3`, and a running Docker engine.
+
+HTTPS does not switch the application into production mode automatically.
+Complete the production deployment guide's database TLS and signing keystore
+configuration before changing `TSI_DPDP_CMS_ENV` to `production`.
+
+## Enable HTTPS on an existing installation
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/https.sh | \
+  TSI_DOMAIN=consent.example.com bash
+```
+
+For a non-default directory, also pass `TSI_INSTALL_DIR=/path/to/installation`.
+This backs up `.env` and existing HTTPS files, downloads the Caddy configuration,
+sets the hostname and HTTPS origin, and recreates the stack with the HTTPS override.
+It preserves application secrets, database volumes, and application mode. It
+replaces existing `Caddyfile` and `docker-compose.https.yml`; review the saved
+copies under `backups/https-*` if you had customized them. A custom `COMPOSE_FILE` is rejected for manual
+integration so additional production overrides are not discarded. Enabling it briefly
+interrupts the app while published ports are removed.
+
+The helper sets `COMPOSE_FILE` in `.env` so normal `docker compose` commands load
+both deployment files. Use those commands for HTTPS installations; explicitly
+passing only `-f docker-compose.incetna.yml` skips HTTPS and republishes the base
+file's app/database ports. The upgrade helper detects and preserves HTTPS files
+and certificates automatically.
+
+## Install locally with HTTP
 
 Requires Linux or macOS, a running Docker engine, Docker Compose v2, `curl`,
-`tar`, and `openssl`. Both AMD64 and ARM64 are supported. Ports 8080 and local
-5432 must be available. Run as the user who can access Docker; no `sudo` is needed
+`tar`, `openssl`, and `python3`. Both AMD64 and ARM64 are supported. For local HTTP, ports 8080 and local
+5432 must be available. HTTPS needs Docker Compose v2.24.4 or newer and ports 80/443. Run as the user who can access Docker; no `sudo` is needed
 if that user already has access.
 
 ```sh
@@ -40,14 +101,14 @@ the `TSI_BOOTSTRAP_TOKEN` line and recreate the application:
 
 ```sh
 cd ~/tsi-dpdp-cms
-docker compose -f docker-compose.incetna.yml up -d --force-recreate jetty_app
+docker compose up -d --force-recreate jetty_app
 ```
 
 The initial configuration uses the application's **local** mode. Before public
 production use, follow [the production deployment guide](https://github.com/Incetna/tsi-dpdp-cms/blob/main/docs/guides/production-deployment-guide.md)
 for HTTPS, production mode, signing keystore, origins, backups, and network settings.
-The application port is published on the host; the database port binds only to
-localhost. Keep `.env` private and back it up securely: its encryption key is
+In local HTTP mode, app and database ports bind only to localhost. In HTTPS
+mode, only Caddy ports 80/443 are published. Keep `.env` private and back it up securely: its encryption key is
 required to read encrypted database values. Never regenerate keys during upgrades.
 
 ## Operate
@@ -55,10 +116,10 @@ required to read encrypted database values. Never regenerate keys during upgrade
 Run these from the installation directory:
 
 ```sh
-docker compose -f docker-compose.incetna.yml ps
-docker compose -f docker-compose.incetna.yml logs --tail=100 jetty_app
-docker compose -f docker-compose.incetna.yml stop
-docker compose -f docker-compose.incetna.yml up -d
+docker compose ps
+docker compose logs --tail=100 jetty_app
+docker compose stop
+docker compose up -d
 ```
 
 ## Upgrade to latest
@@ -89,7 +150,8 @@ the image before stopping the app. It then stops application writes, saves a
 PostgreSQL dump and copies of `.env`, Compose, and existing scripts under a private
 `backups/<timestamp>` directory, applies newly added SQL scripts in filename order,
 and recreates the application. It preserves runtime settings, keys, database and
-report volumes, and the existing Compose file. PostgreSQL itself is not upgraded.
+report volumes, and existing Compose and HTTPS files. Caddy and PostgreSQL are not upgraded by
+the application upgrade command.
 
 Review release notes first and allow a maintenance window. Keep an independent,
 off-host backup of the database, reports, and any signing keystore; the helper's
@@ -113,7 +175,7 @@ Container startup alone does not prove application health.
 
 The helper records the previous application image ID in the backup directory.
 If there were no schema changes, restore the backed-up `.env` and recreate the app
-with `docker compose -f docker-compose.incetna.yml up -d --no-deps jetty_app`.
+with `docker compose up -d --no-deps jetty_app`.
 If using a mutable tag such as `latest`, set `IMAGE_NAME` to the recorded previous
 image ID first so the old local image is used. Schema changes may require restoring
 the corresponding database backup as well. Restore the matching `db/` history

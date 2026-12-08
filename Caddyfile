@@ -1,0 +1,3 @@
+{$DOMAIN} {
+	reverse_proxy jetty_app:8080
+}

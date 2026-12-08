@@ -1,0 +1,39 @@
+# Requires Docker Compose v2.24.4 or newer. Use after docker-compose.incetna.yml.
+services:
+  postgres_db:
+    ports: !reset []
+  jetty_app:
+    ports: !reset []
+    environment:
+      ALLOWED_ORIGINS: "https://${DOMAIN:?Set DOMAIN to your public hostname}"
+      TRUSTED_PROXY: "${CADDY_PROXY_IP:-172.30.92.2}"
+    networks:
+      tsi_internal: {}
+      caddy_proxy:
+        ipv4_address: "${CADDY_APP_IP:-172.30.92.3}"
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN to your public hostname}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      jetty_app:
+        condition: service_started
+    networks:
+      caddy_proxy:
+        ipv4_address: "${CADDY_PROXY_IP:-172.30.92.2}"
+networks:
+  caddy_proxy:
+    ipam:
+      config:
+        - subnet: "${CADDY_PROXY_SUBNET:-172.30.92.0/24}"
+volumes:
+  caddy_data:
+  caddy_config:

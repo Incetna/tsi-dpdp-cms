@@ -6,7 +6,12 @@ umask 077
 install_dir="${TSI_INSTALL_DIR:-$HOME/tsi-dpdp-cms}"
 ref="${TSI_REF:-main}"
 image="${IMAGE_NAME:-ggincetna/tsi-dpdp-cms:latest}"
-for command in docker curl tar openssl; do
+domain="${TSI_DOMAIN:-${1:-}}"
+if [[ -n "$domain" ]] && [[ ${#domain} -gt 253 || ! "$domain" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+  echo 'TSI_DOMAIN must be a hostname, for example consent.example.com.' >&2
+  exit 1
+fi
+for command in docker curl tar openssl python3; do
   command -v "$command" >/dev/null || { echo "Required command missing: $command" >&2; exit 1; }
 done
 docker compose version >/dev/null
@@ -24,10 +29,12 @@ tar -xzf "$scratch/source.tar.gz" --strip-components=1 -C "$scratch/source"
 test -f "$scratch/source/docker-compose.incetna.yml"
 test -d "$scratch/source/db"
 mkdir -p "$install_dir"
+install_dir="$(cd "$install_dir" && pwd)"
 cp "$scratch/source/docker-compose.incetna.yml" "$install_dir/"
 cp -R "$scratch/source/db" "$install_dir/"
 cp "$scratch/source/INSTALL.md" "$install_dir/"
 cat > "$install_dir/.env" <<ENV
+COMPOSE_FILE=docker-compose.incetna.yml
 IMAGE_NAME=$image
 POSTGRES_DB=tsi_cms
 POSTGRES_USER=tsi_admin
@@ -38,16 +45,23 @@ TSI_LOOKUP_SALT=$(openssl rand -hex 32)
 TSI_BOOTSTRAP_TOKEN=$(openssl rand -hex 32)
 TSI_DPDP_CMS_ENV=local
 DB_PORT_MAP=127.0.0.1:${TSI_DB_PORT:-5432}:5432
-APP_PORT_MAP=${TSI_APP_PORT:-8080}:8080
+APP_PORT_MAP=127.0.0.1:${TSI_APP_PORT:-8080}:8080
 ALLOWED_ORIGINS=${TSI_ORIGIN:-http://localhost:8080}
 ENV
 chmod 600 "$install_dir/.env"
 printf '%s\n' "$ref" > "$install_dir/installed-source-ref"
 cd "$install_dir"
-docker compose -f docker-compose.incetna.yml config --quiet
-docker compose -f docker-compose.incetna.yml pull
-docker compose -f docker-compose.incetna.yml up -d --wait --wait-timeout 180
+if [[ -n "$domain" ]]; then
+  TSI_DOMAIN="$domain" TSI_INSTALL_DIR="$install_dir" TSI_HTTPS_SOURCE="$scratch/source" \
+    bash "$scratch/source/https.sh" < /dev/null
+else
+  docker compose -f docker-compose.incetna.yml config --quiet
+  docker compose -f docker-compose.incetna.yml pull
+  docker compose -f docker-compose.incetna.yml up -d --wait --wait-timeout 180 < /dev/null
+fi
 printf '\nInstalled in %s\n' "$install_dir"
-printf 'Open %s/console/setup/init.html once the application is ready.\n' "${TSI_ORIGIN:-http://localhost:8080}"
+origin="${TSI_ORIGIN:-http://localhost:8080}"
+if [[ -n "$domain" ]]; then origin="https://$domain"; fi
+printf 'Open %s/console/setup/init.html once the application is ready.\n' "$origin"
 printf 'Use TSI_BOOTSTRAP_TOKEN from %s/.env for initial setup, then remove it and recreate the app container.\n' "$install_dir"
 printf 'Read %s/INSTALL.md before production use or upgrades.\n' "$install_dir"
