@@ -3,8 +3,11 @@
 **How testing is organised.** [`regression-test-cases.md`](regression-test-cases.md) is the coverage
 specification: every capability, including UI and operations cases, with its last verified result. JUnit (`mvn clean test`) is the
 automated coverage: a regression case that can be automated names its JUnit class in an `Automated:` line, so the two stay linked.
-There is no hosted CI; run the suite yourself before a release (default mode, then
-`MFA_ENFORCE=true`, then without a database) and update the "Last Verified" lines.
+GitHub Actions runs Maven verification and builds containers on pull requests and
+`main` pushes; see [container publishing](../docker/README.md). Database tests need
+a configured test database and skip in this pipeline. Before a release, run the
+full suite yourself (default mode, then `MFA_ENFORCE=true`, then without a database)
+and update the "Last Verified" lines.
 
 | Test | What it covers |
 |---|---|

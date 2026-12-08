@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!docker/
+!docker/postgres.Dockerfile
+!target/
+!target/tsi_dpdp_cms.war
+!db/
+!db/**
