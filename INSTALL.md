@@ -41,7 +41,7 @@ docker compose -f docker-compose.incetna.yml up -d --force-recreate jetty_app
 ```
 
 The initial configuration uses the application's **local** mode. Before public
-production use, follow [the production deployment guide](docs/guides/production-deployment-guide.md)
+production use, follow [the production deployment guide](https://github.com/Incetna/tsi-dpdp-cms/blob/main/docs/guides/production-deployment-guide.md)
 for HTTPS, production mode, signing keystore, origins, backups, and network settings.
 The application port is published on the host; the database port binds only to
 localhost. Keep `.env` private and back it up securely: its encryption key is
