@@ -32,6 +32,9 @@ mkdir -p "$install_dir"
 install_dir="$(cd "$install_dir" && pwd)"
 cp "$scratch/source/docker-compose.incetna.yml" "$install_dir/"
 cp -R "$scratch/source/db" "$install_dir/"
+# Public initialization scripts must be readable by PostgreSQL uid 70 on Linux.
+find "$install_dir/db" -type d -exec chmod 755 {} +
+find "$install_dir/db" -type f -exec chmod 644 {} +
 cp "$scratch/source/INSTALL.md" "$install_dir/"
 cat > "$install_dir/.env" <<ENV
 COMPOSE_FILE=docker-compose.incetna.yml

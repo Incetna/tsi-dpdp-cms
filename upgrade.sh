@@ -77,6 +77,7 @@ while IFS= read -r migration; do
     < "$scratch/source/db/$migration"
   # Record each successful migration immediately for safe retry after a later failure.
   cp "$scratch/source/db/$migration" "db/$migration"
+  chmod 644 "db/$migration"
 done < "$scratch/migrations"
 # Preserve runtime values, keys, service settings, and volume mappings.
 python3 - "$image" <<'PY'
