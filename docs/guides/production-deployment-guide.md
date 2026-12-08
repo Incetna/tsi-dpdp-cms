@@ -25,7 +25,7 @@ You need three things in place first. All of them happen outside this project:
    - A cloud server: tick the managed disk encryption option when creating it (AWS EBS encryption, Azure Disk Encryption, GCP CMEK).
 
    This covers the database, the reports and the signing keystore, because they all live on that disk. It is in addition to the database encryption you set up in Step 1.
-2. **HTTPS in front of the application.** In production the console's login cookie is marked secure, so logins only work over `https://`. Put a reverse proxy (for example nginx or Caddy) with a certificate in front of port 8080. Setting that up is outside this guide.
+2. **HTTPS in front of the application.** In production the console's login cookie is marked secure, so logins only work over `https://`. Put a reverse proxy (for example nginx or Caddy) with a certificate in front of port 8080. For the Incetna distribution, [INSTALL.md](../../INSTALL.md#install-with-automatic-https) provides a Caddy installer and a helper for existing installations.
 3. **A server that only you can reach.** Open only the ports your users need (normally 443). The database port must not be open to the internet; Step 3 makes sure of that.
 
 ---

@@ -19,6 +19,7 @@ test -f .env && test -d db && test -f docker-compose.incetna.yml || {
   echo 'Installation files missing. Run install.sh first.' >&2; exit 1;
 }
 compose=(docker compose -f docker-compose.incetna.yml)
+if [[ -f docker-compose.https.yml ]]; then compose+=(-f docker-compose.https.yml); fi
 "${compose[@]}" config --quiet
 mkdir .upgrade.lock 2>/dev/null || { echo "Another upgrade may be running (.upgrade.lock exists)." >&2; exit 1; }
 scratch=""
@@ -50,6 +51,9 @@ docker pull "$image"
 backup_dir="backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 cp .env docker-compose.incetna.yml "$backup_dir/"
+for file in Caddyfile docker-compose.https.yml; do
+  if [[ -f "$file" ]]; then cp "$file" "$backup_dir/"; fi
+done
 cp -R db "$backup_dir/"
 docker inspect tsi_dpdp_cms_server --format '{{.Image}}' > "$backup_dir/previous-image-id"
 "${compose[@]}" stop jetty_app
@@ -73,7 +77,10 @@ python3 - "$image" <<'PY'
 import pathlib,sys
 p=pathlib.Path('.env'); lines=p.read_text().splitlines()
 lines=[line for line in lines if not line.startswith('IMAGE_NAME=')]
-lines.append('IMAGE_NAME='+sys.argv[1]);p.write_text('\n'.join(lines)+'\n');p.chmod(0o600)
+lines.append('IMAGE_NAME='+sys.argv[1]);
+if not any(line.startswith('COMPOSE_FILE=') for line in lines):
+    lines.append('COMPOSE_FILE=docker-compose.incetna.yml')
+p.write_text('\n'.join(lines)+'\n');p.chmod(0o600)
 PY
 if [[ -f "$scratch/source/INSTALL.md" ]]; then cp "$scratch/source/INSTALL.md" INSTALL.md; fi
 printf '%s\n' "$ref" > installed-source-ref

@@ -25,9 +25,13 @@ jobs:
           persist-credentials: false
       - name: Validate deployment files
         run: |
-          bash -n install.sh upgrade.sh
-          shellcheck install.sh upgrade.sh
+          bash -n install.sh
+          bash -n upgrade.sh
+          bash -n https.sh
+          shellcheck install.sh upgrade.sh https.sh
           docker compose -f docker-compose.incetna.yml config --quiet
+          DOMAIN=consent.example.com docker compose -f docker-compose.incetna.yml -f docker-compose.https.yml config --quiet
+          docker run --rm -e DOMAIN=consent.example.com -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Set up Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
