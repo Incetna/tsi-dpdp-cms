@@ -3,7 +3,7 @@
 The commands below download the latest helper script from `main`. By default,
 they deploy the `latest` application image. No commit hash is needed in either URL.
 
-## Install with automatic HTTPS
+## One-command production install
 
 Point your domain's DNS A record (and AAAA record if using IPv6) to the server.
 Allow inbound TCP ports **80 and 443** in the host firewall and cloud security
@@ -38,9 +38,44 @@ The app address defaults to `172.30.92.3`.
 Requirements: Docker Compose v2.24.4 or newer, `curl`, `tar`, `openssl`,
 `python3`, and a running Docker engine.
 
-HTTPS does not switch the application into production mode automatically.
-Complete the production deployment guide's database TLS and signing keystore
-configuration before changing `TSI_DPDP_CMS_ENV` to `production`.
+Supplying `TSI_DOMAIN` selects the bundled **production** deployment automatically:
+
+- Caddy provides HTTPS and certificate renewal for your domain.
+- PostgreSQL uses a private CA and a hostname-bound TLS certificate. The app uses
+  `verify-full`, verifying both the CA and the `postgres_db` hostname. Plaintext
+  TCP database connections are rejected, and no database port is published.
+- A persistent PKCS12 RSA-3072 evidence-signing keystore and random password are
+  generated. The app mounts it read-only and runs as Jetty uid 999, with writable
+  report-volume ownership configured automatically.
+- Strong runtime secrets are generated, production mode is enabled, and the app's
+  database-backed health check must pass before installation reports success.
+  Production mode enforces MFA for administrator/DPO accounts and disables demo OTP.
+
+This one command configures the bundled database deployment; an external managed
+PostgreSQL service still needs its own connection and certificate configuration.
+The keystore has a self-signed certificate, not an externally certified legal identity.
+
+After installation, create your administrator using the bootstrap token in `.env`,
+then remove that token as described below. Configure your real notification/OTP
+provider and application policies before accepting users. DNS and ports 80/443 must
+already work for public HTTPS; the installer cannot configure your DNS provider or
+cloud firewall. Keep secure off-host backups and monitor disk space and certificates.
+
+The generated database certificate is valid for 825 days, the private CA and signing
+certificate for 10 years. Caddy renews the public HTTPS certificate automatically;
+the database and signing certificates need planned renewal before expiry. Check
+expiry with `openssl x509 -in certs/server.crt -noout -enddate`. Preserve the signing
+key and previous public certificates when renewing so old evidence stays verifiable.
+Do not regenerate keys by rerunning the installer. The installer refuses existing
+installations and cryptographic material.
+
+Production files are `docker-compose.production.yml`, `postgres/pg_hba.conf`,
+`certs/`, `private-ca/`, and `keystore/`. `.env` and CA private material are private;
+container-owned signing/TLS keys have restricted permissions. Never commit or share
+these files. Back up the complete installation and persistent database/report volumes
+using appropriately privileged backup tooling. These settings cover the infrastructure
+setup; operational backups, recovery testing, and organization-specific policies
+remain your responsibility.
 
 ## Enable HTTPS on an existing installation
 
@@ -52,7 +87,9 @@ curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/https.sh 
 For a non-default directory, also pass `TSI_INSTALL_DIR=/path/to/installation`.
 This backs up `.env` and existing HTTPS files, downloads the Caddy configuration,
 sets the hostname and HTTPS origin, and recreates the stack with the HTTPS override.
-It preserves application secrets, database volumes, and application mode. It
+It preserves application secrets, database volumes, production overrides, and
+application mode. `https.sh` adds HTTPS only; it does not convert an older local-mode
+installation to production or regenerate keys. It
 replaces existing `Caddyfile` and `docker-compose.https.yml`; review the saved
 copies under `backups/https-*` if you had customized them. A custom `COMPOSE_FILE` is rejected for manual
 integration so additional production overrides are not discarded. Enabling it briefly
@@ -106,7 +143,7 @@ docker compose up -d --force-recreate jetty_app
 
 The initial configuration uses the application's **local** mode. Before public
 production use, follow [the production deployment guide](https://github.com/Incetna/tsi-dpdp-cms/blob/main/docs/guides/production-deployment-guide.md)
-for HTTPS, production mode, signing keystore, origins, backups, and network settings.
+for additional production operations, backups, and external-database configuration.
 In local HTTP mode, app and database ports bind only to localhost. In HTTPS
 mode, only Caddy ports 80/443 are published. Keep `.env` private and back it up securely: its encryption key is
 required to read encrypted database values. Never regenerate keys during upgrades.
@@ -150,13 +187,14 @@ the image before stopping the app. It then stops application writes, saves a
 PostgreSQL dump and copies of `.env`, Compose, and existing scripts under a private
 `backups/<timestamp>` directory, applies newly added SQL scripts in filename order,
 and recreates the application. It preserves runtime settings, keys, database and
-report volumes, and existing Compose and HTTPS files. Caddy and PostgreSQL are not upgraded by
+report volumes, and existing Compose, production, and HTTPS files. Caddy and PostgreSQL are not upgraded by
 the application upgrade command.
 
 Review release notes first and allow a maintenance window. Keep an independent,
 off-host backup of the database, reports, and any signing keystore; the helper's
-local backup includes the database and configuration, **not report files or the
-keystore**. Never regenerate encryption keys during an upgrade.
+local backup includes the database and configuration. For production installations,
+`security.tar` also backs up the keystore, CA/TLS files, and database authentication
+configuration with restricted file permissions. Report files are not included. Never regenerate encryption keys during an upgrade.
 
 If a release edits/removes an existing migration, inserts one out of order, or
 adds a shell migration, the helper stops before downtime and asks for manual

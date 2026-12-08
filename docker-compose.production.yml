@@ -1,0 +1,39 @@
+services:
+  postgres_db:
+    ports: !reset []
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - ssl_cert_file=/certs/server.crt
+      - -c
+      - ssl_key_file=/certs/server.key
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    volumes:
+      - ./certs:/certs:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+  jetty_app:
+    user: "999:999"
+    ports: !reset []
+    environment:
+      TSI_DPDP_CMS_ENV: production
+      POSTGRES_SSLMODE: verify-full
+      POSTGRES_SSLROOTCERT: /etc/tsi-db/ca.crt
+      TSI_KEYSTORE_PATH: /etc/tsi/keystore.p12
+      TSI_KEYSTORE_ALIAS: tsi_fiduciary
+      TSI_KEYSTORE_PASS: "${TSI_KEYSTORE_PASS:?Signing keystore password is required}"
+    volumes:
+      - ./keystore:/etc/tsi:ro
+      - ./certs/ca.crt:/etc/tsi-db/ca.crt:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--header", "Content-Type: application/json", "--data", '{"_func":"setup_status"}', "http://localhost:8080/api/v1/bootstrap/setup"]
+      interval: 15s
+      timeout: 10s
+      start_period: 30s
+      retries: 8

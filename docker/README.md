@@ -42,7 +42,8 @@ Dockerfiles, and database scripts.
 
 ## Automatic HTTPS
 
-Set `TSI_DOMAIN` when running the installer to add Caddy, or run `https.sh` for
+Set `TSI_DOMAIN` when running the installer for Caddy plus production-mode
+database TLS and a signing keystore, or run `https.sh` for
 an existing installation. See [INSTALL.md](../INSTALL.md) for DNS, firewall,
 certificate storage, and production requirements. The HTTPS override removes
 public app and database ports. Use `docker compose` in the installed directory

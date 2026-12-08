@@ -19,6 +19,7 @@ test -f .env && test -d db && test -f docker-compose.incetna.yml || {
   echo 'Installation files missing. Run install.sh first.' >&2; exit 1;
 }
 compose=(docker compose -f docker-compose.incetna.yml)
+if [[ -f docker-compose.production.yml ]]; then compose+=(-f docker-compose.production.yml); fi
 if [[ -f docker-compose.https.yml ]]; then compose+=(-f docker-compose.https.yml); fi
 "${compose[@]}" config --quiet
 mkdir .upgrade.lock 2>/dev/null || { echo "Another upgrade may be running (.upgrade.lock exists)." >&2; exit 1; }
@@ -51,10 +52,15 @@ docker pull "$image"
 backup_dir="backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 cp .env docker-compose.incetna.yml "$backup_dir/"
-for file in Caddyfile docker-compose.https.yml; do
+for file in Caddyfile docker-compose.https.yml docker-compose.production.yml; do
   if [[ -f "$file" ]]; then cp "$file" "$backup_dir/"; fi
 done
 cp -R db "$backup_dir/"
+if [[ -f docker-compose.production.yml ]]; then
+  # Read uid-owned private files as container root; the host archive stays mode 600.
+  docker run --rm --user 0 -v "$PWD:/deployment:ro" --entrypoint tar postgres:15-alpine \
+    -C /deployment -cf - keystore certs private-ca postgres > "$backup_dir/security.tar" < /dev/null
+fi
 docker inspect tsi_dpdp_cms_server --format '{{.Image}}' > "$backup_dir/previous-image-id"
 "${compose[@]}" stop jetty_app
 # The app stays stopped if backup/migration fails, so writes cannot race recovery.

@@ -2,6 +2,7 @@ package org.tsicoop.dpdpcms.framework;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import org.tsicoop.dpdpcms.util.Env;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -30,7 +31,21 @@ public class PoolDB extends DB {
                     // Database Connection Properties
                     String dbHost = SystemConfig.getAppConfig().getProperty("framework.db.host");
                     String dbName = SystemConfig.getAppConfig().getProperty("framework.db.name");
-                    String sslMode = "local".equals(System.getenv("TSI_DPDP_CMS_ENV")) ? "prefer" : "require";
+                    String sslMode = System.getenv("POSTGRES_SSLMODE");
+                    if (sslMode == null || sslMode.isBlank()) {
+                        sslMode = "local".equals(System.getenv("TSI_DPDP_CMS_ENV")) ? "prefer" : "require";
+                    }
+                    if (!java.util.Set.of("disable", "allow", "prefer", "require", "verify-ca", "verify-full").contains(sslMode)) {
+                        throw new IllegalArgumentException("Invalid POSTGRES_SSLMODE");
+                    }
+                    if (Env.isProduction()
+                            && !java.util.Set.of("require", "verify-ca", "verify-full").contains(sslMode)) {
+                        throw new IllegalArgumentException("Production requires encrypted PostgreSQL connections");
+                    }
+                    String rootCert = System.getenv("POSTGRES_SSLROOTCERT");
+                    if (rootCert != null && !rootCert.isBlank()) {
+                        config.addDataSourceProperty("sslrootcert", rootCert);
+                    }
                     config.setJdbcUrl(dbHost + "/" + dbName + "?sslmode=" + sslMode);
                     config.setUsername(SystemConfig.getAppConfig().getProperty("framework.db.user"));
                     config.setPassword(SystemConfig.getAppConfig().getProperty("framework.db.password"));

@@ -1,3 +1,8 @@
+> **One-command bundled deployment:** The Incetna installer now configures Caddy,
+> production mode, verified PostgreSQL TLS, and a persistent signing keystore.
+> See [INSTALL.md](../../INSTALL.md#one-command-production-install). The manual
+> procedure below remains available for customized and external-database setups.
+
 # Production Deployment Guide
 
 **Document Version:** 1.1

@@ -30,18 +30,24 @@ python3 - "$domain" "$scratch/env" <<'PY'
 import pathlib,sys,os
 p=pathlib.Path('.env'); lines=p.read_text().splitlines()
 current=next((line.split('=',1)[1] for line in lines if line.startswith('COMPOSE_FILE=')), '')
-if current not in ('', 'docker-compose.incetna.yml', 'docker-compose.incetna.yml:docker-compose.https.yml'):
+if current not in ('', 'docker-compose.incetna.yml', 'docker-compose.incetna.yml:docker-compose.https.yml',
+                   'docker-compose.incetna.yml:docker-compose.production.yml',
+                   'docker-compose.incetna.yml:docker-compose.production.yml:docker-compose.https.yml'):
     sys.exit('Custom COMPOSE_FILE detected. Integrate docker-compose.https.yml with your existing overrides manually.')
+files=['docker-compose.incetna.yml']
+if pathlib.Path('docker-compose.production.yml').is_file(): files.append('docker-compose.production.yml')
+files.append('docker-compose.https.yml')
 updates={'DOMAIN':sys.argv[1], 'ALLOWED_ORIGINS':'https://'+sys.argv[1],
-         'COMPOSE_FILE':'docker-compose.incetna.yml:docker-compose.https.yml'}
+         'COMPOSE_FILE':':'.join(files)}
 for key in ('CADDY_PROXY_SUBNET','CADDY_PROXY_IP','CADDY_APP_IP','CADDY_HTTP_PORT','CADDY_HTTPS_PORT'):
     if key in os.environ: updates[key]=os.environ[key]
 lines=[line for line in lines if line.split('=',1)[0] not in updates]
 pathlib.Path(sys.argv[2]).write_text('\n'.join(lines+[k+'='+v for k,v in updates.items()])+'\n')
 PY
 # Validate before changing the current deployment. Older Compose fails here safely.
-docker compose --env-file "$scratch/env" -f docker-compose.incetna.yml \
-  -f "$source_dir/docker-compose.https.yml" config --quiet
+compose=(docker compose --env-file "$scratch/env" -f docker-compose.incetna.yml)
+if [[ -f docker-compose.production.yml ]]; then compose+=(-f docker-compose.production.yml); fi
+"${compose[@]}" -f "$source_dir/docker-compose.https.yml" config --quiet
 backup_dir="backups/https-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 cp .env "$backup_dir/"
@@ -52,7 +58,9 @@ cp "$source_dir/Caddyfile" .
 cp "$source_dir/docker-compose.https.yml" .
 cp "$scratch/env" .env
 chmod 600 .env
-compose=(docker compose -f docker-compose.incetna.yml -f docker-compose.https.yml)
+compose=(docker compose -f docker-compose.incetna.yml)
+if [[ -f docker-compose.production.yml ]]; then compose+=(-f docker-compose.production.yml); fi
+compose+=(-f docker-compose.https.yml)
 "${compose[@]}" pull
 "${compose[@]}" up -d --wait --wait-timeout 180 < /dev/null
 printf 'HTTPS configured for https://%s\n' "$domain"
