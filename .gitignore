@@ -19,3 +19,7 @@ __pycache__/
 /backup/backup.env
 /certs/
 /keystore/
+
+# Deployment private CA and local backup archives
+/private-ca/
+/backups/

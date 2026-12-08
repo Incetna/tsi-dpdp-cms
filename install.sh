@@ -52,6 +52,8 @@ chmod 600 "$install_dir/.env"
 printf '%s\n' "$ref" > "$install_dir/installed-source-ref"
 cd "$install_dir"
 if [[ -n "$domain" ]]; then
+  TSI_INSTALL_DIR="$install_dir" TSI_PRODUCTION_SOURCE="$scratch/source" IMAGE_NAME="$image" \
+    bash "$scratch/source/production.sh" < /dev/null
   TSI_DOMAIN="$domain" TSI_INSTALL_DIR="$install_dir" TSI_HTTPS_SOURCE="$scratch/source" \
     bash "$scratch/source/https.sh" < /dev/null
 else
