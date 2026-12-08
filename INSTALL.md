@@ -1,6 +1,9 @@
 # Install and upgrade
 
-## Quick install
+Both commands below download the latest helper script from `main`. By default,
+they deploy the `latest` application image. No commit hash is needed in either URL.
+
+## Install latest
 
 Requires Linux or macOS, a running Docker engine, Docker Compose v2, `curl`,
 `tar`, and `openssl`. Both AMD64 and ARM64 are supported. Ports 8080 and local
@@ -58,7 +61,7 @@ docker compose -f docker-compose.incetna.yml stop
 docker compose -f docker-compose.incetna.yml up -d
 ```
 
-## One-command upgrade
+## Upgrade to latest
 
 The upgrade helper additionally requires `python3`. Run:
 
