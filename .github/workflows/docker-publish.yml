@@ -19,27 +19,17 @@ jobs:
   containers:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: tsi-dpdp-cms
-            dockerfile: Dockerfile
-          - image: tsi-dpdp-cms-db
-            dockerfile: docker/postgres.Dockerfile
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Set up Java
-        if: matrix.image == 'tsi-dpdp-cms'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
       - name: Test and package application
-        if: matrix.image == 'tsi-dpdp-cms'
         run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Verify publishing credential
         if: github.event_name != 'pull_request'
@@ -64,7 +54,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ggincetna/${{ matrix.image }}
+          images: ggincetna/tsi-dpdp-cms
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
@@ -78,10 +68,10 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          cache-from: type=gha,scope=tsi-dpdp-cms
+          cache-to: type=gha,mode=max,scope=tsi-dpdp-cms

@@ -1,0 +1,99 @@
+# Incetna distribution: published application image and standard PostgreSQL
+
+x-db-credentials: &db-credentials
+  POSTGRES_DB: "${POSTGRES_DB:-tsi_cms}"
+  POSTGRES_USER: "${POSTGRES_USER:-tsi_admin}"
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWD:-secure_dev_password}"
+  DB_ENCRYPTION_KEY: "${DB_ENCRYPTION_KEY:-local-dev-enc-key-do-not-use-in-production}"
+
+services:
+  # 1. PostgreSQL Database Service
+  postgres_db:
+    image: postgres:15-alpine
+    container_name: tsi_dpdp_cms_db
+    restart: unless-stopped
+    environment:
+      <<: *db-credentials
+    ports:
+      - "${DB_PORT_MAP:-5432:5432}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tsi_internal
+
+  # 2. Java Jetty Web Application Service
+  jetty_app:
+    # Uses the IMAGE_NAME from .env, defaults to latest if not set
+    image: "${IMAGE_NAME:-ggincetna/tsi-dpdp-cms:latest}"
+    
+    # DEVELOPERS: To build from local source, uncomment the block below
+    #build:
+    #  context: .
+    #  dockerfile: Dockerfile
+    
+    user: "root"
+    container_name: tsi_dpdp_cms_server
+    restart: unless-stopped
+    
+    ports:
+      - "${APP_PORT_MAP:-8080:8080}"
+    
+    environment:
+      POSTGRES_HOST: "jdbc:postgresql://postgres_db:5432"
+      POSTGRES_DB: "${POSTGRES_DB:-tsi_cms}"
+      POSTGRES_USER: "${POSTGRES_USER:-tsi_admin}"
+      POSTGRES_PASSWD: "${POSTGRES_PASSWD:-secure_dev_password}"
+      TSI_DPDP_CMS_ENV: "${TSI_DPDP_CMS_ENV:-local}"
+      TSI_EXPORT_PATH: "${TSI_EXPORT_PATH:-/var/lib/tsi/exports/}"
+      TSI_KEYSTORE_PATH: "${TSI_KEYSTORE_PATH:-/etc/tsi/keystore.p12}"
+      # No insecure default: TSI_KEYSTORE_PASS must be set explicitly for TSI_DPDP_CMS_ENV=production
+      # (Legal.java fails fast if unset or left as the literal value "changeit").
+      TSI_KEYSTORE_PASS: "${TSI_KEYSTORE_PASS:-}"
+      # No default on purpose: this gates POST /api/v1/bootstrap/setup, the one-time
+      # Super-Admin creation endpoint. Leaving it unset disables that endpoint entirely
+      # (fails closed, 503) rather than falling back to a guessable value. Set it before
+      # first boot, complete setup at /console/setup/init.html, then you may unset/rotate it.
+      TSI_BOOTSTRAP_TOKEN: "${TSI_BOOTSTRAP_TOKEN:-}"
+      TSI_KEYSTORE_ALIAS: "${TSI_KEYSTORE_ALIAS:-tsi_fiduciary}"
+      # LOCAL EVALUATION DEFAULTS — override all of these in production via environment or secrets manager
+      JWT_SECRET: "${JWT_SECRET:-tsi-dpdp-cms-local-dev-secret-do-not-use-in-production}"
+      DB_ENCRYPTION_KEY: "${DB_ENCRYPTION_KEY:-local-dev-enc-key-do-not-use-in-production}"
+      TSI_LOOKUP_SALT: "${TSI_LOOKUP_SALT:-local-dev-lookup-salt-do-not-use-in-production}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:8080}"
+      # White-labeling (optional): partner/reseller brand shown throughout the UI
+      # instead of the default "TSI DPDP CMS". Max 12 characters - the app refuses
+      # to start if BRAND_NAME exceeds this (matches the default brand's length,
+      # so any compliant value is guaranteed to fit existing layouts).
+      BRAND_NAME: "${BRAND_NAME:-TSI DPDP CMS}"
+      # v0.6 settings. All optional: a blank value means the built-in default. See production.env for what each does.
+      MFA_ENFORCE: "${MFA_ENFORCE:-}"
+      TOKEN_TTL_MINUTES: "${TOKEN_TTL_MINUTES:-}"
+      TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
+      ACCESS_SLA_DAYS: "${ACCESS_SLA_DAYS:-}"
+      CORRECTION_SLA_DAYS: "${CORRECTION_SLA_DAYS:-}"
+      PURGE_COMPLETION_SLA_DAYS: "${PURGE_COMPLETION_SLA_DAYS:-}"
+      POLICY_CACHE_TTL_SECONDS: "${POLICY_CACHE_TTL_SECONDS:-}"
+
+    volumes:
+      - "tsi_reports_data:${TSI_EXPORT_PATH:-/var/lib/tsi/exports/}:rw"
+    
+    depends_on:
+      postgres_db:
+        condition: service_healthy
+    networks:
+      - tsi_internal
+
+# Infrastructure Definitions
+networks:
+  tsi_internal:
+    driver: bridge
+
+volumes:
+  postgres_data:      
+  tsi_reports_data:

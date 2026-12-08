@@ -205,5 +205,5 @@ Every contribution is manually evaluated for architectural alignment, readabilit
 
 ## Incetna container publishing
 
-Public Docker Hub images and GitHub Actions publishing instructions are documented
+The public Docker Hub image, Incetna Compose file, and GitHub Actions publishing instructions are documented
 in [docker/README.md](docker/README.md).

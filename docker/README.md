@@ -1,11 +1,9 @@
 # Container publishing
 
-GitHub Actions builds two public images for `linux/amd64` and `linux/arm64`:
+GitHub Actions builds the public `ggincetna/tsi-dpdp-cms` application image for
+`linux/amd64` and `linux/arm64` after `mvn clean verify` on Java 17.
 
-- `ggincetna/tsi-dpdp-cms`: Jetty application, after `mvn clean verify` on Java 17.
-- `ggincetna/tsi-dpdp-cms-db`: PostgreSQL 15 Alpine plus the versioned `db/` initialization scripts.
-
-Add the repository Actions secret `DOCKERHUB_TOKEN`: a Docker Hub access token
+The repository Actions secret `DOCKERHUB_TOKEN` contains a Docker Hub access token
 for `ggincetna` with Read & Write permission. Never commit the token.
 
 Pushes to `main` publish `latest`, `main`, and `sha-<full commit>` tags.
@@ -14,20 +12,28 @@ they do not move `latest`. Pull requests build both architectures without loggin
 in or pushing. The workflow can also be run manually from the Actions tab.
 Use a version tag or digest for deployments requiring a fixed image.
 
-To use the application with the existing Compose file:
+## Incetna Compose setup
+
+From the repository root, configure your runtime values in `.env`, then run:
 
 ```sh
-IMAGE_NAME=ggincetna/tsi-dpdp-cms:latest docker compose up -d
+docker compose -f docker-compose.incetna.yml pull
+docker compose -f docker-compose.incetna.yml up -d
 ```
 
-The existing Compose setup intentionally continues to use upstream PostgreSQL
-with a bind mount of `db/`. To use the published database image instead, change
-`postgres_db.image` to `ggincetna/tsi-dpdp-cms-db:<matching-tag>` and remove the
-`./db:/docker-entrypoint-initdb.d:ro` bind mount (it would hide the bundled scripts).
-Supply database credentials and `DB_ENCRYPTION_KEY` at runtime, as in Compose.
-The database image contains schema scripts, not data or credentials. Initialization
-only runs for a new, empty PostgreSQL data volume; upgrading existing databases
-requires applying migrations separately.
+This uses `ggincetna/tsi-dpdp-cms:latest` and the standard `postgres:15-alpine`
+image. The `db/` directory is mounted read-only for initialization; keep it alongside
+the Compose file. No custom database image is required. To select a fixed app
+version, set `IMAGE_NAME=ggincetna/tsi-dpdp-cms:<tag>` in `.env`.
+
+The file inherits the original Compose runtime settings and local evaluation
+defaults. Configure production secrets, ports, and TLS using the production
+deployment guide before production use. It uses the same service names and
+volumes as the original Compose file: choose one Compose file for a deployment.
+Database initialization only runs with an empty data volume. Existing databases
+require migrations to be applied separately. Do not remove a volume to upgrade.
+
+The original `docker-compose.yml` remains available with its upstream image.
 
 The Maven run includes unit tests. Database-dependent JUnit tests skip without
 the documented test database environment; this workflow does not run the full
