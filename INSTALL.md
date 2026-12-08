@@ -58,60 +58,63 @@ docker compose -f docker-compose.incetna.yml stop
 docker compose -f docker-compose.incetna.yml up -d
 ```
 
-## Upgrade
+## One-command upgrade
 
-Do not rerun the installer. Upgrades preserve `.env`, encryption keys, database
-volumes, and report volumes. Read the target release notes and plan a maintenance
-window first. Prefer a published immutable version or digest over `latest`.
+The upgrade helper additionally requires `python3`. Run:
 
-1. Record the current application image digest and back up the database, `.env`,
-   reports, and any keystore. Store backups securely outside the installation.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/upgrade.sh | bash
+```
 
-   ```sh
-   cd ~/tsi-dpdp-cms
-   docker inspect tsi_dpdp_cms_server --format '{{.Image}}'
-   docker compose -f docker-compose.incetna.yml exec -T postgres_db \
-     sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > cms-before-upgrade.dump
-   ```
+This upgrades to the current `latest` application image using migration scripts
+from `main`. For a published release, select its matching source and image version:
 
-2. Download and review the target source release and its migration instructions.
-   Stop application writes during migrations:
+```sh
+curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/upgrade.sh | bash -s -- X.Y.Z
+```
 
-   ```sh
-   docker compose -f docker-compose.incetna.yml stop jetty_app
-   ```
+Replace `X.Y.Z` with an available release; the helper uses source tag `vX.Y.Z`
+and image tag `X.Y.Z`. To select an installation directory:
 
-   **Existing database volumes do not rerun `db/` initialization scripts.** Apply
-   only migrations required between your installed release and the target, in the
-   documented order, using `psql` with `ON_ERROR_STOP=1`. Do not blindly replay all
-   scripts. A particular required SQL migration can be applied like this:
+```sh
+curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/upgrade.sh | \
+  TSI_INSTALL_DIR="$HOME/cms" bash -s -- X.Y.Z
+```
 
-   ```sh
-   docker compose -f docker-compose.incetna.yml exec -T postgres_db \
-     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
-     < /path/to/reviewed-required-migration.sql
-   ```
+The helper downloads the target source, checks the migration history, and pulls
+the image before stopping the app. It then stops application writes, saves a
+PostgreSQL dump and copies of `.env`, Compose, and existing scripts under a private
+`backups/<timestamp>` directory, applies newly added SQL scripts in filename order,
+and recreates the application. It preserves runtime settings, keys, database and
+report volumes, and the existing Compose file. PostgreSQL itself is not upgraded.
 
-   Preserve the database's `app.enc_key` and `.env` encryption key. If a release
-   has no documented upgrade path, validate its migrations against a restored
-   backup before upgrading the live database.
+Review release notes first and allow a maintenance window. Keep an independent,
+off-host backup of the database, reports, and any signing keystore; the helper's
+local backup includes the database and configuration, **not report files or the
+keystore**. Never regenerate encryption keys during an upgrade.
 
-3. Edit only `IMAGE_NAME` in `.env` to the published target, for example
-   `ggincetna/tsi-dpdp-cms:X.Y.Z` (replace `X.Y.Z` with an available version).
-   Review and apply any required Compose changes from that release, preserving
-   your environment settings and volume names. Then:
+If a release edits/removes an existing migration, inserts one out of order, or
+adds a shell migration, the helper stops before downtime and asks for manual
+review. Releases requiring Compose changes or a PostgreSQL major upgrade also
+need a separate procedure. The helper does not automatically replace customized
+Compose settings.
 
-   ```sh
-   docker compose -f docker-compose.incetna.yml pull jetty_app
-   docker compose -f docker-compose.incetna.yml up -d --no-deps jetty_app
-   docker compose -f docker-compose.incetna.yml logs --tail=100 jetty_app
-   ```
+If backup or migration fails, the app stays stopped and the command exits with
+an error. Inspect the error and backup before restarting. Successful migrations
+are recorded immediately in `db/`; a failed SQL file may have partially applied,
+so review its state before retrying. There is no automatic database rollback.
+After a successful upgrade, check the console, login, and application workflows.
+Container startup alone does not prove application health.
 
-4. Check the console, login, and application workflows. If there were no schema
-   changes, you can roll back by restoring the old `IMAGE_NAME` and recreating the
-   application. Schema changes may require restoring the matching database backup
-   as well; changing the image alone is not a database rollback.
+## Recovery
 
-Never run `docker compose down -v` during an upgrade: it deletes persistent data.
-Keep PostgreSQL on major version 15 for these app upgrades. A PostgreSQL major
-version upgrade needs a separate database migration plan.
+The helper records the previous application image ID in the backup directory.
+If there were no schema changes, restore the backed-up `.env` and recreate the app
+with `docker compose -f docker-compose.incetna.yml up -d --no-deps jetty_app`.
+If using a mutable tag such as `latest`, set `IMAGE_NAME` to the recorded previous
+image ID first so the old local image is used. Schema changes may require restoring
+the corresponding database backup as well. Restore the matching `db/` history
+only when restoring that database. Test recovery against a separate database first.
+
+Never run `docker compose down -v` during upgrades: it deletes persistent data.
+Keep PostgreSQL on major version 15 for these application upgrades.
