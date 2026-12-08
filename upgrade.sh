@@ -54,11 +54,14 @@ cp -R db "$backup_dir/"
 docker inspect tsi_dpdp_cms_server --format '{{.Image}}' > "$backup_dir/previous-image-id"
 "${compose[@]}" stop jetty_app
 # The app stays stopped if backup/migration fails, so writes cannot race recovery.
+# Expand database variables inside the container.
+# shellcheck disable=SC2016
 "${compose[@]}" exec -T postgres_db \
   sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_dir/database.dump"
 while IFS= read -r migration; do
   [[ -n "$migration" ]] || continue
   printf 'Applying %s\n' "$migration"
+  # shellcheck disable=SC2016 # Variables belong to the database container.
   "${compose[@]}" exec -T postgres_db \
     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
     < "$scratch/source/db/$migration"
