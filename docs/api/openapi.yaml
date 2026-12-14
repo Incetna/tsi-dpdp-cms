@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: TSI DPDP CMS Client API
-  version: "1.1.0"
+  version: "1.2.0"
   description: |
     The client API for Data Fiduciaries and Data Processors integrating consent
     capture, processing validation, the rights/dashboard, grievances,
@@ -60,6 +60,31 @@ info:
     `jurisdiction`; two functions whose own 400 error message
     names the wrong field). Where source and guide disagree, source wins
     and the guide should be treated as needing a follow-up correction.
+
+    **v0.6.2 additions (API 1.2.0):** the hosted website widget's public path
+    `/api/v1/widget/{app_id}` (below; no key, website Apps only). The DPO must
+    **activate an App** before its key works: until then every client call
+    returns `403` ("The DPO has not activated this App yet."); once an App is
+    deactivated, `record_consent`, `record_parent_consent` and `link_user` are
+    refused while reads, withdrawals, erasure and purge functions still work.
+    `record_consent` returns `409` when the ID holds a current "yes" under
+    another active policy; `link_user` returns `409` when the anonymous ID and
+    the account hold consent under different policies. A purpose with
+    `legal_basis_type` other than `consent` takes no choice, and
+    `validate_consent` returns `consent_granted: false` with
+    `reason: NOT_CONSENT_BASED`. An erasure request raises purge requests for
+    every consent purpose and also for every purpose with
+    `legitimate_use_clause` `7(a)` (data the principal gave voluntarily, DPDP
+    s.12(1)); other s.7 clauses get none. `get_active_consent` called with an App key
+    also returns `reconsent`, and `validate_consent` returns `reconsent_needed`
+    for the purpose asked about (a signal only). When a version that asks
+    anyone to answer again goes live, the fiduciary's NOTIFICATION webhook
+    receives one `policy_reconsent_required` event (see the Webhook Integration
+    Guide). **Google Consent Mode:** the widget's `get_config`
+    returns `integrations` (the DPO's mapping of purposes to Google's consent
+    types), and the CMS serves an optional adapter script and a Google Tag
+    Manager template (below, tag Widget). Details and examples:
+    [System Integration Guide](../guides/system-integration-guide.md).
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
@@ -91,6 +116,8 @@ tags:
     description: Access and correction requests (DPDP s.11, s.12) and nominations (s.14).
   - name: Purpose
     description: Purposes the DPO has closed (no new consent can be granted for them).
+  - name: Widget
+    description: The hosted website consent widget's public path, its Google Consent Mode mapping and the scripts it serves (v0.6.2). No API key.
 
 paths:
   /policy:
@@ -184,6 +211,13 @@ paths:
         until `record_parent_consent` verifies the guardian (the consent need
         not be recorded again). The consent is noted in the audit log for the
         DPO to follow up.
+
+        **Tracking and targeted advertising:** for a child (stored as a MINOR,
+        sent with `is_minor: true`, or with a `verification_log_id`), a "yes"
+        for a purpose the policy marks `child_restricted` is refused with
+        `403`, even with a guardian's consent (DPDP s.9(3)); nothing is
+        recorded and the audit log notes `CHILD_RESTRICTED_REFUSED`. Send such
+        purposes as not granted.
 
         `erasure_request` returns `404` if the principal has no consent
         record with this fiduciary.
@@ -572,6 +606,183 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /widget/{app_id}:
+    servers:
+      - url: "{baseUrl}/api/v1"
+        variables:
+          baseUrl:
+            default: http://localhost:8080
+            description: Base URL of your TSI DPDP CMS deployment.
+    post:
+      tags: [Widget]
+      summary: Hosted widget (get_config / record_consent / get_consent)
+      description: |
+        Called by the hosted widget script (`/widget/v1/consent.js`) from a
+        visitor's browser; it needs **no API key**. It answers only for a
+        website App whose widget the DPO has activated, and only to a page on
+        one of the App's listed web addresses (`Origin` header). The App ID is
+        a public identifier, not a credential. The path never accepts a user
+        ID. Rate-limited per address (set `TRUSTED_PROXY` behind a proxy).
+
+        `get_config` returns the live `online_visitor` policy, branding,
+        cookies to clear and `integrations` (the Google Consent Mode mapping,
+        empty when the DPO has not set it up). `record_consent` takes `choices`, `policy_version`,
+        `action`, `language` and a fresh `request_id`; the header
+        `X-Widget-Token` is sent after the first save. A switched-off "yes" is
+        a withdrawal and is accepted even on an old `policy_version`.
+        `get_consent` returns the visitor's choices.
+
+        Responses: `401` drop the token and start again; `403` not available
+        for this address, purpose or function; `409` old policy version;
+        `429` slow down. See the System Integration Guide, section
+        *Website consent widget*.
+      operationId: widgetOperation
+      security: []
+      parameters:
+        - { name: app_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Widget-Token, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                _func: { type: string, enum: [get_config, record_consent, get_consent] }
+                language: { type: string }
+                choices:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      purpose_id: { type: string }
+                      granted: { type: boolean }
+                    required: [purpose_id, granted]
+                policy_version: { type: string }
+                action: { type: string, enum: [accept_all, essential_only, preferences] }
+                request_id: { type: string, minLength: 16, maxLength: 64 }
+              required: [_func]
+      responses:
+        "200":
+          description: >-
+            `get_config`: `policy`, `branding`, `cleanup`, `integrations` (see
+            the schema) and `visitor` when a token is sent. `record_consent`: `choices`, `withdrawn`,
+            `visitor_token`. `get_consent`: `choices`, `policy_version`,
+            `needs_answer`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  integrations:
+                    description: Present on `get_config`. Empty object when no integration is set up.
+                    type: object
+                    properties:
+                      google_consent_mode:
+                        type: object
+                        properties:
+                          enabled: { type: boolean }
+                          map:
+                            description: >-
+                              Purpose id to the Google consent types it controls.
+                              An empty list means the DPO chose that purpose to
+                              send no Google signal. No default is filled in.
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                                enum: [ad_storage, ad_user_data, ad_personalization, analytics_storage, functionality_storage, personalization_storage, security_storage]
+                        example:
+                          enabled: true
+                          map:
+                            purpose_analytics: [analytics_storage]
+                            purpose_marketing: [ad_storage, ad_user_data, ad_personalization]
+                            purpose_newsletter: []
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: The `policy_version` is not the live one.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many requests from this address.
+
+  /widget/v1/consent.js:
+    servers: &widgetassets
+      - url: "{baseUrl}"
+        variables:
+          baseUrl:
+            default: http://localhost:8080
+            description: Base URL of your TSI DPDP CMS deployment (not the /api/v1 path).
+    get:
+      tags: [Widget]
+      summary: The hosted widget script
+      description: |
+        Served by the CMS, public, no key. Normally loaded with
+        `data-app-id`. A script injected by a Google Tag Manager template cannot
+        set attributes, so the App ID may instead be given as `?app_id=` on
+        the script's address.
+      operationId: widgetScript
+      security: []
+      parameters:
+        - { name: app_id, in: query, required: false, description: The App ID, when `data-app-id` cannot be set., schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: JavaScript.
+          content:
+            application/javascript:
+              schema: { type: string }
+
+  /widget/v1/adapters/google.js:
+    servers: *widgetassets
+    get:
+      tags: [Widget]
+      summary: Google Consent Mode adapter (optional)
+      description: |
+        Load it before the widget and before the Google Tag Manager snippet. It
+        sets every Google consent type to denied (`security_storage` granted)
+        with `wait_for_update: 500`, then, from the widget's `integrations`
+        mapping, sends `gtag('consent', 'update', ...)` and a `dataLayer` event
+        `dpdp_consent_update` (`{dpdp_consent: {<purpose id>: true|false}}`)
+        each time the visitor's choice is known or changes. A "yes" is sent
+        only after the CMS has recorded it; an "off" applies at once. Google
+        tags need their own consent settings and a Custom Event trigger on
+        `dpdp_consent_update`. The widget itself carries no Google code.
+      operationId: googleConsentAdapter
+      security: []
+      parameters:
+        - { name: defaults, in: query, required: false, description: "`off` when the Tag Manager template has already set the defaults.", schema: { type: string, enum: ["off"] } }
+      responses:
+        "200":
+          description: JavaScript.
+          content:
+            application/javascript:
+              schema: { type: string }
+
+  /widget/v1/gtm/dpdp-consent-template.tpl:
+    servers: *widgetassets
+    get:
+      tags: [Widget]
+      summary: Google Tag Manager template
+      description: |
+        A Tag Manager custom template to import (Templates, New, import).
+        Its tag loads the adapter and the widget, and runs on Consent
+        Initialization, with no change to the website's pages. Tag Manager
+        can load scripts only from an `https` address, so the CMS must be
+        reachable over https. Not yet imported into a real container by the
+        project: run its built-in tests and check a tag in Tag Manager's
+        Preview mode before relying on it.
+      operationId: googleTagManagerTemplate
+      security: []
+      responses:
+        "200":
+          description: Template export (`.tpl`).
+          content:
+            text/plain:
+              schema: { type: string }
+
 components:
   securitySchemes:
     apiKeyAuth:
@@ -631,7 +842,8 @@ components:
       description: >-
         The authenticated caller does not have permission for this
         function (e.g. a Principal JWT calling a PURGE-scoped function, or
-        a `_func` not in the client API's whitelist at all).
+        a `_func` not in the client API's whitelist at all), or the DPO has
+        not activated the calling App yet (v0.6.2).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -779,7 +991,29 @@ components:
         id: { type: string, example: "purpose_kyc_identity" }
         name: { type: string }
         description: { type: string }
-        legal_basis: { type: string }
+        legal_basis: { type: string, description: Free text for people to read; the server reads legal_basis_type. }
+        legal_basis_type:
+          type: string
+          enum: [consent, legitimate_use, legal_obligation]
+          description: >-
+            What the purpose rests on, the same in every language. Required on
+            every purpose of a new version; missing in an older approved
+            version means consent.
+        legitimate_use_clause:
+          type: string
+          enum: ["7(a)", "7(b)", "7(c)", "7(d)", "7(e)", "7(f)", "7(g)", "7(h)", "7(i)"]
+          description: >-
+            Required for a purpose not resting on consent; refused on a consent
+            purpose. A 7(a) purpose (data the principal gave voluntarily) is
+            included in the purge requests an erasure raises (DPDP s.12(1)).
+        legitimate_use_justification: { type: string, description: Why the clause applies. Optional; a warning if missing. }
+        child_restricted:
+          type: boolean
+          default: false
+          description: >-
+            Tracking, behavioural monitoring or targeted advertising (DPDP
+            s.9(3)). Must rest on consent. A child's "yes" for it is refused,
+            and validate_consent answers RESTRICTED_FOR_CHILD for a child.
         data_categories_involved:
           type: array
           items: { type: string }
@@ -804,6 +1038,32 @@ components:
         data_processing_purposes this is informational prose/config, not a
         strict contract - additional properties are expected and allowed.
       properties:
+        withdrawal_info:
+          type: string
+          description: >-
+            How to withdraw consent, as easily as it was given (DPDP s.5(1),
+            Rules r.3(c)). Required in every language before a version can
+            be sent for review; a draft without it only gets a warning.
+        board_complaint_info:
+          type: string
+          description: >-
+            That the principal may complain to the Data Protection Board,
+            and how. Required in every language before a version can be sent
+            for review.
+        links:
+          type: object
+          properties:
+            full_privacy_policy_text: { type: string }
+            full_privacy_policy_url: { type: string, format: uri }
+            terms_of_service_text: { type: string }
+            terms_of_service_url: { type: string, format: uri }
+            withdraw_consent_url:
+              type: string
+              format: uri
+              description: >-
+                The page where the principal withdraws consent (an http or
+                https address, the same in every language). Required before a
+                version can be sent for review.
         title: { type: string }
         introduction: { type: string }
         general_purpose_description: { type: string }
@@ -844,7 +1104,15 @@ components:
               safeguard: { type: string }
               processor: { type: string }
         data_principal_rights_summary: { type: string }
-        grievance_redressal_info: { type: string }
+        grievance_redressal_info:
+          type: string
+          description: >-
+            The business contact of the DPO, or of the person who answers
+            questions about the principal's data (DPDP s.8(9), Rule 9).
+            Required in every language before a version can be sent for
+            review. A text with no email address or phone number gets a
+            warning. Replies to grievances and rights requests return it as
+            dpo_contact.
       required: [data_processing_purposes]
       additionalProperties: true
 
@@ -1038,7 +1306,7 @@ components:
         _func: { type: string, enum: [validate_consent] }
         user_id: { type: string }
         fiduciary_id: { type: string, format: uuid }
-        required_purpose_id: { type: string, example: "purpose_marketing_offers" }
+        required_purpose_id: { type: string, example: "purpose_marketing_offers", description: "Exactly as the policy spells it, capitals included. Another spelling is not granted." }
       required: [_func, user_id, required_purpose_id]
 
     ValidateConsentResponse:
@@ -1052,14 +1320,33 @@ components:
         success: { type: boolean }
         consent_granted: { type: boolean }
         message: { type: string }
+        reconsent_needed:
+          type: boolean
+          description: >-
+            Present when the principal has a consent record. `true` when the
+            policy's active version has changed this purpose, or asks everyone
+            again, since the version the principal answered. A signal only:
+            `consent_granted` is unchanged, and showing the consent form again
+            is the caller's job.
+        reconsent_why:
+          type: string
+          enum: [NOT_ANSWERED, CHANGED, ASK_EVERYONE_AGAIN]
+          description: Present when `reconsent_needed` is true.
+        ask_again_reason: { type: string, description: "The DPO's reason, when the version asks everyone again." }
+        active_policy_version: { type: string, description: "The policy's live version, with `reconsent_needed`." }
         reason:
           type: string
-          enum: [GUARDIAN_VERIFICATION_PENDING]
+          enum: [GUARDIAN_VERIFICATION_PENDING, RESTRICTED_FOR_CHILD, NOT_CONSENT_BASED]
           description: >-
-            Present when consent is recorded but must not be used yet: the
-            principal is a minor and the guardian's verification is pending
-            (DPDP s.9). Do not process. Such a refusal is not recorded as a
-            validation.
+            Why `consent_granted` is false although consent was recorded.
+            `GUARDIAN_VERIFICATION_PENDING`: the principal is a minor and the
+            guardian's verification is pending (DPDP s.9); do not process yet.
+            `RESTRICTED_FOR_CHILD`: the principal is a minor and the purpose is
+            `child_restricted` (tracking, behavioural monitoring or targeted
+            advertising, DPDP s.9(3)); never process it for this principal,
+            whatever was recorded. `NOT_CONSENT_BASED`: the purpose does not
+            rest on consent, so it is not gated on this call. A refusal is not
+            recorded as a validation.
       required: [success, consent_granted]
 
     WithdrawConsentRequest:
@@ -1094,6 +1381,15 @@ components:
         System Integration Guide, section 8, for the full lifecycle. Same
         `reason`-is-ignored caveat as withdraw_consent; erasure is always
         total, so there is no `purpose_ids` equivalent.
+
+        The purge requests cover every purpose resting on consent (granted
+        now or withdrawn earlier) and every purpose with
+        `legitimate_use_clause` `7(a)`, data the principal gave voluntarily,
+        which the right to erasure also covers (DPDP s.12(1)). Purposes on
+        other s.7 clauses (7(b) to 7(i)) or `legal_obligation` get none. One
+        request is created per App that validated, collected or is linked to
+        the purpose. Data that must still be kept (s.8(7)) is reported with
+        `update_purge_status` `LEGAL_HOLD_APPLIED`, not deleted.
       properties:
         _func: { type: string, enum: [erasure_request] }
         user_id: { type: string }
@@ -1200,6 +1496,7 @@ components:
           type: string
           format: uuid
           description: Optional consent record the grievance is about; it must belong to the same principal (otherwise 400).
+        language: { type: string, description: "Optional language code, such as hi, for dpo_contact. Default en." }
       required: [_func, user_id, fiduciary_id, type, subject, description]
 
     SubmitGrievanceResponse:
@@ -1209,6 +1506,7 @@ components:
         grievance_id: { type: string, format: uuid }
         reference_number: { type: string, example: "GRV-2026-000123", description: Quote this to the principal. }
         channel: { type: string }
+        dpo_contact: { type: string, nullable: true, description: "The DPO's contact, from the policy's grievance_redressal_info, in the principal's language where there is one (DPDP s.8(9), Rule 9). Show it with the reply. Null if the policy gives none." }
 
     SubmitGrievanceFeedbackRequest:
       type: object
@@ -1275,6 +1573,7 @@ components:
       properties:
         _func: { type: string, enum: [get_grievance] }
         grievance_id: { type: string, format: uuid }
+        language: { type: string, description: "Optional language code, such as hi, for dpo_contact. Default en." }
       required: [_func, grievance_id]
 
     ListUserGrievancesRequest:
@@ -1314,6 +1613,7 @@ components:
         feedback_rating: { type: integer, nullable: true }
         feedback_comment: { type: string, nullable: true }
         feedback_at: { type: string, format: date-time, nullable: true }
+        dpo_contact: { type: string, nullable: true, description: "The DPO's contact, from the policy's grievance_redressal_info, in the principal's language where there is one (DPDP s.8(9), Rule 9). Show it with the reply. Null if the policy gives none." }
 
     GrievanceSummary:
       type: object
@@ -1380,6 +1680,7 @@ components:
         type: { type: string, enum: [ACCESS, CORRECTION] }
         description: { type: string, description: What the principal is asking for (the server enforces a minimum and maximum length). }
         channel: { type: string, description: "Optional, for an API key (default API_INTEGRATION). A principal token is recorded as PRINCIPAL_PORTAL." }
+        language: { type: string, description: "Optional language code, such as hi, for dpo_contact. Default en." }
       required: [_func, user_id, type, description]
 
     SubmitRightsRequestResponse:
@@ -1391,6 +1692,7 @@ components:
         type: { type: string }
         status: { type: string, enum: [NEW] }
         due_date: { type: string, format: date-time, nullable: true, description: Null unless the deployment configures a deadline. }
+        dpo_contact: { type: string, nullable: true, description: "The DPO's contact, from the policy's grievance_redressal_info, in the principal's language where there is one (DPDP s.8(9), Rule 9). Show it with the reply. Null if the policy gives none." }
 
     GetRightsRequestRequest:
       type: object
@@ -1399,6 +1701,7 @@ components:
         _func: { type: string, enum: [get_rights_request] }
         request_id: { type: string, format: uuid }
         user_id: { type: string }
+        language: { type: string, description: "Optional language code, such as hi, for dpo_contact. Default en." }
       required: [_func, request_id]
 
     ListUserRightsRequestsRequest:
@@ -1425,6 +1728,7 @@ components:
         channel: { type: string }
         submission_timestamp: { type: string, format: date-time }
         resolution_timestamp: { type: string, format: date-time, nullable: true }
+        dpo_contact: { type: string, nullable: true, description: "The DPO's contact, from the policy's grievance_redressal_info, in the principal's language where there is one (DPDP s.8(9), Rule 9). Show it with the reply. Null if the policy gives none. Returned by get_rights_request, not in lists." }
 
     CreateNominationRequest:
       type: object
@@ -1568,7 +1872,7 @@ components:
         status:
           type: string
           description: Not server-validated; meaningful values are PURGE_INITIATED, PURGE_IN_PROGRESS, PURGE_COMPLETED, PURGE_FAILED, PURGE_CANCELLED, LEGAL_HOLD_APPLIED.
-        trigger_event: { type: string, example: "CONSENT_REVOKED", description: Free text; no enum enforced. }
+        trigger_event: { type: string, example: "ErasureRequest", description: "Free text; no enum enforced. Purges raised by an erasure request carry ErasureRequest." }
         search: { type: string, description: Matched via ILIKE against user_id OR details. }
         page: { type: integer, default: 1, minimum: 1 }
         limit: { type: integer, default: 20, minimum: 1 }
@@ -1593,7 +1897,9 @@ components:
             PURGE_COMPLETED or PURGE_FAILED; PURGE_CANCELLED is the DPO's
             (403). LEGAL_HOLD_APPLIED from an API key reports a legal
             obligation to keep the data (needs `details`; the status is
-            not changed).
+            not changed). Use it, for example, when an erasure reaches a
+            7(a) purpose whose data you must still keep (an undelivered
+            order, tax records), then erase the rest and confirm.
           enum: [PURGE_IN_PROGRESS, PURGE_COMPLETED, PURGE_FAILED, PURGE_CANCELLED, LEGAL_HOLD_APPLIED]
         details: { type: string, description: "Not server-enforced as required, but strongly recommended - see description above." }
         records_affected:
@@ -1615,11 +1921,11 @@ components:
       properties:
         id: { type: string, format: uuid }
         user_id: { type: string }
-        purpose_id: { type: string }
+        purpose_id: { type: string, description: "The purpose whose data is to be purged. After an erasure request this may be a purpose with legitimate_use_clause 7(a), which takes no consent choice." }
         fiduciary_id: { type: string, format: uuid }
-        app_id: { type: string, format: uuid, nullable: true, description: Null for an orphan request - no App ever called validate_consent for this purpose. }
+        app_id: { type: string, format: uuid, nullable: true, description: Null for an orphan request - no App validated, collected or is linked to this purpose. }
         app_name: { type: string, description: '"No Linked Processor" literal when app_id is null.' }
-        trigger_event: { type: string, example: "CONSENT_REVOKED" }
+        trigger_event: { type: string, example: "ErasureRequest", description: "What raised it, e.g. ErasureRequest or RetentionPolicyExpiry." }
         status: { type: string, enum: [PURGE_INITIATED, PURGE_IN_PROGRESS, PURGE_COMPLETED, PURGE_FAILED, PURGE_CANCELLED, LEGAL_HOLD_APPLIED] }
         details: { type: string, nullable: true }
         initiated_at: { type: string, format: date-time }

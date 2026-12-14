@@ -37,6 +37,7 @@ public final class ErasureTargets {
     public static final List<Target> ALL = List.of(
         t("consent_records", "user_id", Disposition.PSEUDONYMISE, "consent evidence; keep the record, drop the identity"),
         t("data_principal", "user_id", Disposition.DELETE, "the CES work list entry"),
+        t("data_principal", "transferred_to_user_id", Disposition.PSEUDONYMISE, "on a visitor: the user its choices were copied to"),
         t("data_principal", "guardian_id", Disposition.DELETE, "the guardian's identity"),
         t("consent_validations", "user_id", Disposition.DELETE, "which app checked consent for whom"),
         t("purge_requests", "user_id", Disposition.RETAIN_EVIDENCE, "evidence that the erasure was carried out; pseudonymise after the retention period"),
@@ -44,6 +45,8 @@ public final class ErasureTargets {
         t("grievances", "user_id", Disposition.PSEUDONYMISE, "the complaint record; its attachments are deleted with the principal"),
         t("rights_requests", "user_id", Disposition.PSEUDONYMISE, "access and correction requests"),
         t("nominations", "user_id", Disposition.DELETE, "the principal's nominee (the nominee's own details are deleted with it)"),
+        t("retention_reviews", "user_id", Disposition.DELETE, "overdue purposes waiting for the DPO; the purge request is the evidence"),
+        t("widget_requests", "user_id", Disposition.DELETE, "results of recent widget saves; short-lived"),
         t("legal_holds", "user_id", Disposition.RETAIN_EVIDENCE, "a hold exists because the data must be kept: ends first, then erasure proceeds"),
         t("parental_verification_logs", "child_principal_id", Disposition.PSEUDONYMISE, "guardian verification evidence"),
         t("parental_verification_logs", "guardian_principal_id", Disposition.PSEUDONYMISE, "guardian verification evidence"),

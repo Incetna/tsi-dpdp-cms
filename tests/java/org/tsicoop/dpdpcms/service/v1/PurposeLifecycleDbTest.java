@@ -42,7 +42,7 @@ class PurposeLifecycleDbTest {
         app = UUID.fromString(scalar("SELECT app_id::text FROM api_keys WHERE id = ?", key));
         dpoEmail = operator("DPO", fid); opEmail = operator("OPERATOR", fid); otherDpoEmail = operator("DPO", fidOther);
         policyId = "pol-" + UUID.randomUUID().toString().substring(0, 8);
-        String content = "{\"en\":{\"data_processing_purposes\":[" +
+        String content = "{\"en\":{" + TestNotice.ROUTES + "\"data_processing_purposes\":[" +
                 "{\"id\":\"p1\",\"name\":\"Service delivery\",\"is_mandatory_for_service\":true,\"legal_basis\":\"Contract\",\"retention_policy\":\"Kept 5 years after account closure.\",\"retention_duration_value\":5,\"retention_duration_unit\":\"YEARS\",\"retention_start_event\":\"CESSATION\"}," +
                 "{\"id\":\"p2\",\"name\":\"Marketing\",\"is_mandatory_for_service\":false,\"legal_basis\":\"Consent\",\"retention_policy\":\"Deleted after the campaign.\",\"retention_duration_value\":30,\"retention_duration_unit\":\"DAYS\",\"retention_start_event\":\"CESSATION\"}]}}";
         sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1', ?, NOW() - interval '1 day', 'ACTIVE', 'IN', ?::jsonb, NOW(), NOW())", policyId, fid, content);
@@ -54,7 +54,7 @@ class PurposeLifecycleDbTest {
     private static void sql(String q, Object... p) throws Exception { PoolDB pool = new PoolDB(); Connection c = pool.getConnection(); PreparedStatement ps = null; try { ps = c.prepareStatement(q); for (int i = 0; i < p.length; i++) ps.setObject(i + 1, p[i]); ps.executeUpdate(); } finally { pool.cleanup(null, ps, c); } }
     private static String scalar(String q, Object... p) throws Exception { PoolDB pool = new PoolDB(); Connection c = pool.getConnection(); PreparedStatement ps = null; ResultSet rs = null; try { ps = c.prepareStatement(q); for (int i = 0; i < p.length; i++) ps.setObject(i + 1, p[i]); rs = ps.executeQuery(); return rs.next() ? rs.getString(1) : null; } finally { pool.cleanup(rs, ps, c); } }
     private static UUID fiduciary() throws Exception { UUID id = UUID.randomUUID(); sql("INSERT INTO fiduciaries (id, name, primary_domain) VALUES (?, ?, ?)", id, "f" + id.toString().substring(0, 8), id.toString().substring(0, 8) + ".test"); return id; }
-    private static UUID apiKey(UUID f) throws Exception { UUID a = UUID.randomUUID(), k = UUID.randomUUID(); sql("INSERT INTO apps (id, fiduciary_id, name) VALUES (?, ?, ?)", a, f, "App " + a.toString().substring(0, 6)); sql("INSERT INTO api_keys (id, key_value, fiduciary_id, app_id, status) VALUES (?, ?, ?, ?, 'ACTIVE')", k, new PasswordHasher().hashPassword(SECRET), f, a); return k; }
+    private static UUID apiKey(UUID f) throws Exception { UUID a = UUID.randomUUID(), k = UUID.randomUUID(); sql("INSERT INTO apps (id, fiduciary_id, name, dpo_activation) VALUES (?, ?, ?, 'ACTIVE')", a, f, "App " + a.toString().substring(0, 6)); sql("INSERT INTO api_keys (id, key_value, fiduciary_id, app_id, status) VALUES (?, ?, ?, ?, 'ACTIVE')", k, new PasswordHasher().hashPassword(SECRET), f, a); return k; }
     private static String operator(String role, UUID f) throws Exception {
         String email = "pl-" + UUID.randomUUID().toString().substring(0, 8) + "@example.test";
         PoolDB pool = new PoolDB(); Connection c = pool.getConnection(); PreparedStatement ps = null;
@@ -205,7 +205,7 @@ class PurposeLifecycleDbTest {
         UUID f = fiduciary();
         String dpo = operator("DPO", f);
         String pid = "rv-" + UUID.randomUUID().toString().substring(0, 8);
-        String content = "{\"en\":{\"data_processing_purposes\":[{\"id\":\"a1\",\"name\":\"Service\"},{\"id\":\"a2\",\"name\":\"Marketing\"}]},\"hi\":{\"data_processing_purposes\":[{\"id\":\"a1\",\"name\":\"S\"},{\"id\":\"a2\",\"name\":\"M\"}]}}";
+        String content = "{\"en\":{" + TestNotice.ROUTES + "\"data_subject_categories\":[\"customer\"],\"data_processing_purposes\":[{\"id\":\"a1\",\"name\":\"Service\",\"legal_basis_type\":\"consent\"},{\"id\":\"a2\",\"name\":\"Marketing\",\"legal_basis_type\":\"consent\"}]},\"hi\":{" + TestNotice.ROUTES + "\"data_processing_purposes\":[{\"id\":\"a1\",\"name\":\"S\",\"legal_basis_type\":\"consent\"},{\"id\":\"a2\",\"name\":\"M\",\"legal_basis_type\":\"consent\"}]}}";
         sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.0', ?, NOW() - interval '1 day', 'ACTIVE', 'IN', ?::jsonb, NOW(), NOW())", pid, f, content);
 
         // not closed yet: refused
@@ -258,7 +258,7 @@ class PurposeLifecycleDbTest {
         UUID f = fiduciary();
         String dpo = operator("DPO", f);
         String pid = "ov-" + UUID.randomUUID().toString().substring(0, 8);
-        String content = "{\"en\":{\"data_processing_purposes\":[{\"id\":\"b1\",\"name\":\"Service\"},{\"id\":\"b2\",\"name\":\"Marketing\"}]}}";
+        String content = "{\"en\":{" + TestNotice.ROUTES + "\"data_subject_categories\":[\"customer\"],\"data_processing_purposes\":[{\"id\":\"b1\",\"name\":\"Service\",\"legal_basis_type\":\"consent\"},{\"id\":\"b2\",\"name\":\"Marketing\",\"legal_basis_type\":\"consent\"}]}}";
         sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.0', ?, NOW() - interval '1 day', 'ACTIVE', 'IN', ?::jsonb, NOW(), NOW())", pid, f, content);
         assertEquals(200, purpose(body("_func", "close_purpose", "purpose_id", "b2", "reason", "Marketing is discontinued."), staff(dpo)).status);
 
@@ -276,7 +276,7 @@ class PurposeLifecycleDbTest {
         assertEquals("2", scalar("SELECT COUNT(*) FROM consent_policies WHERE id = ?", pid), "no version 1.2 was created");
 
         // two versions under review (the state that used to leave two live): only the newest goes live, the rest are superseded
-        sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.2', ?, NOW(), 'UNDER_REVIEW', 'IN', ?::jsonb, NOW() + interval '1 second', NOW())", pid, f, content.replace(",{\"id\":\"b2\",\"name\":\"Marketing\"}", ""));
+        sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.2', ?, NOW(), 'UNDER_REVIEW', 'IN', ?::jsonb, NOW() + interval '1 second', NOW())", pid, f, content.replace(",{\"id\":\"b2\",\"name\":\"Marketing\",\"legal_basis_type\":\"consent\"}", ""));
         sql("UPDATE ropa_entries SET status = 'active' WHERE fiduciary_id = ?", f); // the DPO has approved the activities
         new Ropa().activatePolicyIfComplete(pid, f);
         assertEquals("ACTIVE", scalar("SELECT status FROM consent_policies WHERE id = ? AND version = '1.2'", pid));
@@ -292,7 +292,7 @@ class PurposeLifecycleDbTest {
     void theDatabaseRefusesASecondLiveVersionOfAPolicy() throws Exception {
         UUID f = fiduciary();
         String pid = "ix-" + UUID.randomUUID().toString().substring(0, 8);
-        String content = "{\"en\":{\"data_processing_purposes\":[{\"id\":\"c1\",\"name\":\"Service\"}]}}";
+        String content = "{\"en\":{" + TestNotice.ROUTES + "\"data_processing_purposes\":[{\"id\":\"c1\",\"name\":\"Service\",\"legal_basis_type\":\"consent\"}]}}";
         sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.0', ?, NOW(), 'ACTIVE', 'IN', ?::jsonb, NOW(), NOW())", pid, f, content);
         // a draft is fine; making it live next to the live one is not
         sql("INSERT INTO consent_policies (id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at) VALUES (?, '1.1', ?, NOW(), 'DRAFT', 'IN', ?::jsonb, NOW(), NOW())", pid, f, content);

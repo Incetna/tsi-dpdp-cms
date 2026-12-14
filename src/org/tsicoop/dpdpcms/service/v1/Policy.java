@@ -1,5 +1,8 @@
 package org.tsicoop.dpdpcms.service.v1; // Package changed as requested
 
+import org.tsicoop.dpdpcms.util.LegalBasis;
+import org.tsicoop.dpdpcms.util.WidgetLabels;
+import org.tsicoop.dpdpcms.util.AppPurposes;
 import org.tsicoop.dpdpcms.framework.*; // Assuming these framework classes are available
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -8,6 +11,8 @@ import org.json.simple.JSONObject;
 import org.json.simple.parser.JSONParser;
 import org.json.simple.parser.ParseException;
 import org.tsicoop.dpdpcms.util.Constants;
+import org.tsicoop.dpdpcms.util.PersonaRules;
+import org.tsicoop.dpdpcms.util.PersonaStore;
 import org.tsicoop.dpdpcms.util.PolicyCache;
 import org.tsicoop.dpdpcms.util.PolicyVersion;
 import org.tsicoop.dpdpcms.util.RopaDeriver;
@@ -90,6 +95,8 @@ public class Policy implements Action {
                         return;
                     }
                     outputArray = listActivePoliciesFromDb(fiduciaryId);
+                    List<AppPurposes.Link> listLinks = AppPurposes.links(AppPurposes.callingApp(req));
+                    if (!listLinks.isEmpty()) outputArray.removeIf(e -> AppPurposes.forPolicy(listLinks, (String) ((JSONObject) e).get("policy_id")) == null);
                     OutputProcessor.send(res, HttpServletResponse.SC_OK, outputArray);
                     break;
 
@@ -126,6 +133,19 @@ public class Policy implements Action {
                             return;
                         }
                         output = policyOptional.get();
+                        List<AppPurposes.Link> readLinks = AppPurposes.links(AppPurposes.callingApp(req));
+                        if (!readLinks.isEmpty()) {
+                            AppPurposes.Link link = AppPurposes.forPolicy(readLinks, policyIdStr);
+                            if (link == null) {
+                                OutputProcessor.errorResponse(res, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "This App is not linked to policy '" + policyIdStr + "'.", req.getRequestURI());
+                                return;
+                            }
+                            // A copy: the object just read is shared through the cache.
+                            JSONObject limited = new JSONObject();
+                            limited.putAll(output);
+                            limited.put("policy_content", AppPurposes.filter((JSONObject) new JSONParser().parse((String) output.get("policy_content")), link.purposes).toJSONString());
+                            output = limited;
+                        }
                         OutputProcessor.send(res, HttpServletResponse.SC_OK, output);
                     } else {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_NOT_FOUND, "Not Found", "Policy with ID '" + policyIdStr + "' and version '" + versionStr + "' not found.", req.getRequestURI());
@@ -135,6 +155,11 @@ public class Policy implements Action {
                 case "get_active_policy":
                     if (fiduciaryId == null || jurisdiction == null || jurisdiction.isEmpty()) {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'fiduciary_id' and 'jurisdiction' are required for 'get_active_policy'.", req.getRequestURI());
+                        return;
+                    }
+                    List<AppPurposes.Link> activeLinks = AppPurposes.links(AppPurposes.callingApp(req));
+                    if (!activeLinks.isEmpty()) {
+                        sendLinkedActivePolicy(input, activeLinks, fiduciaryId, jurisdiction, req, res);
                         return;
                     }
                     Optional<JSONObject> activePolicyOptional = getActivePolicyFromDb(fiduciaryId, jurisdiction);
@@ -175,6 +200,7 @@ public class Policy implements Action {
                     }
 
                     output = savePolicyToDb(policyIdStr, versionStr, fiduciaryId, effectiveDate, jurisdiction, policyContent, "DRAFT");
+                    addDraftWarnings(output, fiduciaryId, policyContent);
                     OutputProcessor.send(res, HttpServletResponse.SC_CREATED, output);
                     break;
 
@@ -212,6 +238,7 @@ public class Policy implements Action {
                     }
 
                     output = updatePolicyInDb(policyIdStr, versionStr, fiduciaryId, policyContent);
+                    addDraftWarnings(output, UUID.fromString((String) existingPolicy.get().get("fiduciary_id")), policyContent);
                     OutputProcessor.send(res, HttpServletResponse.SC_OK, output);
                     break;
 
@@ -245,8 +272,36 @@ public class Policy implements Action {
                         return;
                     }
 
-                    publishPolicyInDb(policyIdStr, versionStr, policyFidId, policyJurisdiction);
+                    PersonaStore.Refusal personaRefusal = PersonaStore.checkSubmission(policyFidId, policyIdStr, versionStr);
+                    if (personaRefusal != null) {
+                        OutputProcessor.errorResponse(res, personaRefusal.overlap ? HttpServletResponse.SC_CONFLICT : HttpServletResponse.SC_BAD_REQUEST,
+                                personaRefusal.overlap ? "Conflict" : "Bad Request", personaRefusal.message, req.getRequestURI());
+                        return;
+                    }
+
+                    // Drafts saved before these fields were checked are checked here; so is what a draft may still lack.
+                    JSONObject submitted = (JSONObject) new JSONParser().parse((String) existingPolicy.get().get("policy_content"));
+                    List<String> additionProblems = policyAdditionProblems(submitted);
+                    additionProblems.addAll(org.tsicoop.dpdpcms.util.NoticeRoutes.problems(submitted));
+                    if (!additionProblems.isEmpty()) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "Policy Logic Violations: [" + String.join(" | ", additionProblems) + "]", req.getRequestURI());
+                        return;
+                    }
+                    boolean askAgain = Boolean.TRUE.equals(input.get("ask_everyone_again"));
+                    String askReason = input.get("ask_again_reason") == null ? "" : input.get("ask_again_reason").toString().trim();
+                    if (askAgain && (askReason.length() < 10 || askReason.length() > 500)) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'ask_again_reason' must say why everyone is asked again (10 to 500 characters).", req.getRequestURI());
+                        return;
+                    }
+
+                    publishPolicyInDb(policyIdStr, versionStr, policyFidId, policyJurisdiction, askAgain ? askReason : null);
                     OutputProcessor.send(res, HttpServletResponse.SC_OK, new JSONObject() {{ put("success", true); put("message", "Policy published successfully."); }});
+                    break;
+
+                case "list_personas":
+                case "add_persona":
+                case "remove_persona":
+                    handlePersonas(func.toLowerCase(), input, fiduciaryId, req, res);
                     break;
 
                 case "delete_policy": // Soft delete
@@ -421,7 +476,88 @@ public class Policy implements Action {
             }
         }
 
+        for (String problem : policyAdditionProblems(policyContent)) {
+            errors.add(problem);
+            result.put("isValid", false);
+        }
+
         return result;
+    }
+
+    private static List<String> policyAdditionProblems(JSONObject policyContent) {
+        List<String> problems = new java.util.ArrayList<>(LegalBasis.problems(policyContent));
+        problems.addAll(org.tsicoop.dpdpcms.util.ChildRestriction.problems(policyContent));
+        problems.addAll(WidgetLabels.problems(policyContent));
+        return problems;
+    }
+
+    // --- Personas ---
+
+    private void handlePersonas(String func, JSONObject input, UUID fiduciaryId, HttpServletRequest req, HttpServletResponse res) throws SQLException {
+        if (!"list_personas".equals(func) && InputProcessor.rejectIfOperator(req, res)) return;
+        if (fiduciaryId == null) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'fiduciary_id' is required for '" + func + "'.", req.getRequestURI());
+            return;
+        }
+        if (!InputProcessor.callerOwns(req, fiduciaryId)) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "You may only manage your own fiduciary's personas.", req.getRequestURI());
+            return;
+        }
+        if ("list_personas".equals(func)) {
+            OutputProcessor.send(res, HttpServletResponse.SC_OK, PersonaStore.describe(fiduciaryId));
+            return;
+        }
+        String persona = (String) input.get("persona_id");
+        if (persona == null || persona.isEmpty()) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'persona_id' is required for '" + func + "'.", req.getRequestURI());
+            return;
+        }
+        String actor = InputProcessor.getEmail(req);
+        if ("add_persona".equals(func)) {
+            if (!PersonaRules.isValidNewId(persona)) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "A persona ID has 2 to 64 lower-case letters, digits or underscores, and starts with a letter.", req.getRequestURI());
+                return;
+            }
+            if (!PersonaStore.add(fiduciaryId, persona, actor)) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_CONFLICT, "Conflict", "Persona '" + persona + "' is already on the list.", req.getRequestURI());
+                return;
+            }
+        } else {
+            if (PersonaRules.BUILT_IN.contains(persona)) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_CONFLICT, "Conflict", "Persona '" + persona + "' is built in and cannot be removed.", req.getRequestURI());
+                return;
+            }
+            List<String> users = PersonaStore.usedBy(fiduciaryId, persona);
+            if (!users.isEmpty()) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_CONFLICT, "Conflict", "Persona '" + persona + "' is used by: " + String.join(", ", users) + ". Archive those versions first.", req.getRequestURI());
+                return;
+            }
+            if (!PersonaStore.remove(fiduciaryId, persona)) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_NOT_FOUND, "Not Found", "Persona '" + persona + "' is not on the list.", req.getRequestURI());
+                return;
+            }
+        }
+        boolean added = "add_persona".equals(func);
+        new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE, fiduciaryId,
+                added ? "PERSONA_ADDED" : "PERSONA_REMOVED", "persona:" + persona + (actor == null ? "" : ", by:" + actor));
+        JSONObject out = new JSONObject();
+        out.put("success", true);
+        out.put("persona_id", persona);
+        OutputProcessor.send(res, added ? HttpServletResponse.SC_CREATED : HttpServletResponse.SC_OK, out);
+    }
+
+    /** Warnings that do not stop a draft: persona overlaps, purposes resting on s.7 that do not say why, and child-restricted purposes marked mandatory, a missing withdrawal route, Board statement or DPO contact (refused only when sent for review), and a contact with no email address or phone number. */
+    private void addDraftWarnings(JSONObject output, UUID fiduciaryId, JSONObject policyContent) throws SQLException {
+        List<String> warnings = new java.util.ArrayList<>(PersonaStore.draftWarnings(fiduciaryId, policyContent));
+        warnings.addAll(LegalBasis.warnings(policyContent));
+        warnings.addAll(org.tsicoop.dpdpcms.util.ChildRestriction.warnings(policyContent));
+        // Needed before the version is sent for review, not to save a draft.
+        for (String w : org.tsicoop.dpdpcms.util.NoticeRoutes.problems(policyContent)) warnings.add(w + " Needed before the version is sent for review.");
+        warnings.addAll(org.tsicoop.dpdpcms.util.NoticeRoutes.warnings(policyContent));
+        if (warnings.isEmpty()) return;
+        JSONArray list = new JSONArray();
+        list.addAll(warnings);
+        output.put("warnings", list);
     }
 
     // --- Helper Methods for Policy Management ---
@@ -659,17 +795,69 @@ public class Policy implements Action {
         return Optional.empty();
     }
 
+    /**
+     * get_active_policy for an App linked to purposes: the active version of the linked policy, limited in every language
+     * to the App's purposes. An App with two links says which with 'audience'; 'purpose_ids' narrows the list further.
+     */
+    private void sendLinkedActivePolicy(JSONObject input, List<AppPurposes.Link> links, UUID fiduciaryId, String jurisdiction,
+                                        HttpServletRequest req, HttpServletResponse res) throws SQLException {
+        if (!fiduciaryId.equals(InputProcessor.getCallerFiduciaryId(req))) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "You may only read policies of your own fiduciary.", req.getRequestURI());
+            return;
+        }
+        Object audience = input.get("audience");
+        AppPurposes.Link chosen = null;
+        if (audience == null) {
+            if (links.size() == 1) chosen = links.get(0);
+        } else {
+            for (AppPurposes.Link l : links) if (l.audience.equals(audience)) chosen = l;
+        }
+        final AppPurposes.Link link = chosen;
+        if (link == null) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "Name the 'audience' this App is linked for: " +
+                    links.stream().map(l -> l.audience).collect(java.util.stream.Collectors.joining(" or ")) + ".", req.getRequestURI());
+            return;
+        }
+        Set<String> allowed = new LinkedHashSet<>(link.purposes);
+        if (input.get("purpose_ids") != null) {
+            if (!(input.get("purpose_ids") instanceof JSONArray) || ((JSONArray) input.get("purpose_ids")).isEmpty()) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'purpose_ids' must be a list of purpose IDs.", req.getRequestURI());
+                return;
+            }
+            Set<String> asked = new LinkedHashSet<>();
+            for (Object o : (JSONArray) input.get("purpose_ids")) asked.add(String.valueOf(o));
+            List<String> outside = asked.stream().filter(a -> !link.purposes.contains(a)).collect(java.util.stream.Collectors.toList());
+            if (!outside.isEmpty()) {
+                OutputProcessor.errorResponse(res, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "This App is not linked to these purposes: " + String.join(", ", outside) + ".", req.getRequestURI());
+                return;
+            }
+            allowed = asked;
+        }
+        Optional<JSONObject> found = queryActivePolicy("id = ? AND fiduciary_id = ? AND jurisdiction = ?", link.policyId, fiduciaryId, jurisdiction);
+        if (found.isEmpty()) {
+            OutputProcessor.errorResponse(res, HttpServletResponse.SC_NOT_FOUND, "Not Found", "The linked policy '" + link.policyId + "' has no active version for jurisdiction '" + jurisdiction + "'.", req.getRequestURI());
+            return;
+        }
+        JSONObject policy = found.get();
+        policy.put("policy_content", AppPurposes.filter((JSONObject) policy.get("policy_content"), allowed));
+        policy.put("audience", link.audience);
+        OutputProcessor.send(res, HttpServletResponse.SC_OK, policy);
+    }
+
     protected Optional<JSONObject> getActivePolicyFromDb(UUID fiduciaryId, String jurisdiction) throws SQLException {
+        return queryActivePolicy("fiduciary_id = ? AND jurisdiction = ?", fiduciaryId, jurisdiction);
+    }
+
+    private Optional<JSONObject> queryActivePolicy(String where, Object... values) throws SQLException {
         Connection conn = null;
         PreparedStatement pstmt = null;
         ResultSet rs = null;
         PoolDB pool = new PoolDB();
-        String sql = "SELECT id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at FROM consent_policies WHERE fiduciary_id = ? AND jurisdiction = ? AND status = 'ACTIVE' AND effective_date <= NOW() ORDER BY effective_date DESC LIMIT 1";
+        String sql = "SELECT id, version, fiduciary_id, effective_date, status, jurisdiction, policy_content, created_at, last_updated_at FROM consent_policies WHERE " + where + " AND status = 'ACTIVE' AND effective_date <= NOW() ORDER BY effective_date DESC LIMIT 1";
         try {
             conn = pool.getConnection();
             pstmt = conn.prepareStatement(sql);
-            pstmt.setObject(1, fiduciaryId);
-            pstmt.setString(2, jurisdiction);
+            for (int i = 0; i < values.length; i++) pstmt.setObject(i + 1, values[i]);
             rs = pstmt.executeQuery();
             if (rs.next()) {
                 JSONObject policy = new JSONObject();
@@ -770,7 +958,8 @@ public class Policy implements Action {
         return new JSONObject() {{ put("success", true); put("message", "Policy updated successfully."); }};
     }
 
-    private void publishPolicyInDb(String policyId, String version, UUID fiduciaryId, String jurisdiction) throws SQLException {
+    /** @param askAgainReason non-null to ask everyone again once this version is live */
+    private void publishPolicyInDb(String policyId, String version, UUID fiduciaryId, String jurisdiction, String askAgainReason) throws SQLException {
         Connection conn = null;
         PreparedStatement pstmtCheck = null;
         PreparedStatement pstmtActivate = null;
@@ -816,10 +1005,12 @@ public class Policy implements Action {
             }
 
             // 4. Update target to UNDER_REVIEW - DPO activates via ROPA approval
-            String activateSql = "UPDATE consent_policies SET status = 'UNDER_REVIEW', last_updated_at = NOW() WHERE id = ? AND version = ?";
+            String activateSql = "UPDATE consent_policies SET status = 'UNDER_REVIEW', ask_everyone_again = ?, ask_again_reason = ?, last_updated_at = NOW() WHERE id = ? AND version = ?";
             pstmtActivate = conn.prepareStatement(activateSql);
-            pstmtActivate.setString(1, policyId);
-            pstmtActivate.setString(2, version);
+            pstmtActivate.setBoolean(1, askAgainReason != null);
+            pstmtActivate.setString(2, askAgainReason);
+            pstmtActivate.setString(3, policyId);
+            pstmtActivate.setString(4, version);
 
             if (pstmtActivate.executeUpdate() == 0) {
                 throw new SQLException("Publishing failed: policy not found.");
@@ -838,6 +1029,10 @@ public class Policy implements Action {
 
         if (success) {
             new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE, fiduciaryId, "POLICY_PUBLISHED", "ID: " + policyId);
+            if (askAgainReason != null) {
+                new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE, fiduciaryId, "POLICY_ASK_EVERYONE_AGAIN",
+                        "ID: " + policyId + " version=" + version + " reason=" + askAgainReason);
+            }
             try {
                 RopaDeriver.deriveFromPolicy(policyId, version, fiduciaryId);
             } catch (Exception e) {

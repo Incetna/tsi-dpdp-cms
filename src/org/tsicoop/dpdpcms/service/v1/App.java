@@ -7,6 +7,11 @@ import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.json.simple.parser.ParseException;
 import org.tsicoop.dpdpcms.util.Constants;
+import org.tsicoop.dpdpcms.util.OriginRules;
+import org.tsicoop.dpdpcms.util.Env;
+import org.tsicoop.dpdpcms.util.AppActivation;
+import org.tsicoop.dpdpcms.util.AppPurposes;
+import org.tsicoop.dpdpcms.util.AppLinkStore;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -162,8 +167,14 @@ public class App implements Action {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_CONFLICT, "Conflict", "App with name '" + name + "' already exists for this Fiduciary.", req.getRequestURI());
                         return;
                     }
+                    AppSetup created = AppSetup.read(input, "other", null);
+                    if (created.problem != null) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", created.problem, req.getRequestURI());
+                        return;
+                    }
 
                     output = saveAppToDb(fiduciaryId, name, email, phone, dpaReference, processingPurposes, loginUserId);
+                    saveSetup(UUID.fromString((String) ((JSONObject) output.get("data")).get("app_id")), created, loginUserId);
                     OutputProcessor.send(res, HttpServletResponse.SC_CREATED, output);
                     break;
 
@@ -176,7 +187,8 @@ public class App implements Action {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'app_id' and 'fiduciary_id' are required for 'update_app'.", req.getRequestURI());
                         return;
                     }
-                    if (getAppFromDb(appId, fiduciaryId).isEmpty()) {
+                    Optional<JSONObject> current = getAppFromDb(appId, fiduciaryId);
+                    if (current.isEmpty()) {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_NOT_FOUND, "Not Found", "App with ID '" + appId + "' not found for Fiduciary ID '" + fiduciaryId + "'.", req.getRequestURI());
                         return;
                     }
@@ -188,7 +200,7 @@ public class App implements Action {
                     processingPurposes = (String) input.get("processing_purposes");
 
                     if (name == null && email == null && phone == null && dpaReference == null &&
-                            processingPurposes == null) {
+                            processingPurposes == null && input.get("app_type") == null && input.get("web_addresses") == null) {
                         OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "No fields provided for update for 'update_app'.", req.getRequestURI());
                         return;
                     }
@@ -198,7 +210,17 @@ public class App implements Action {
                         return;
                     }*/
 
+                    String currentType = (String) current.get().get("app_type");
+                    AppSetup updated = AppSetup.read(input, currentType, (JSONArray) current.get().get("web_addresses"));
+                    if (updated.problem != null) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", updated.problem, req.getRequestURI());
+                        return;
+                    }
                     output = updateAppInDb(appId, fiduciaryId, name, email, phone, dpaReference, processingPurposes, loginUserId);
+                    if (input.get("app_type") != null || input.get("web_addresses") != null) saveSetup(appId, updated, loginUserId);
+                    // Websites and walk-in desks take no purpose link; the new type already needs a new go-ahead from the DPO.
+                    if (!currentType.equals(updated.type) && (updated.type.equals("website") || updated.type.equals("walkin_desk")))
+                        AppLinkStore.remove(appId, fiduciaryId, loginUserId);
                     OutputProcessor.send(res, HttpServletResponse.SC_OK, output);
                     break;
 
@@ -219,6 +241,58 @@ public class App implements Action {
                     OutputProcessor.send(res, HttpServletResponse.SC_OK, null);
                     break;
 
+                case "get_app_link":
+                case "set_app_link":
+                case "remove_app_link":
+                case "activate_app":
+                case "deactivate_app": {
+                    if (appId == null) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "'app_id' is required for '" + func + "'.", req.getRequestURI());
+                        return;
+                    }
+                    // Linking and activating are the DPO's decisions (the Admin holds every permission); operators may only look.
+                    if (!func.equalsIgnoreCase("get_app_link") && InputProcessor.rejectIfOperator(req, res)) return;
+                    AppRow app = findApp(appId);
+                    if (app == null) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_NOT_FOUND, "Not Found", "App not found.", req.getRequestURI());
+                        return;
+                    }
+                    if (!InputProcessor.callerOwns(req, app.fiduciaryId)) {
+                        OutputProcessor.errorResponse(res, HttpServletResponse.SC_FORBIDDEN, "Forbidden", "You may only access apps for your own fiduciary.", req.getRequestURI());
+                        return;
+                    }
+                    if (func.equalsIgnoreCase("set_app_link")) {
+                        String problem = AppLinkStore.save(appId, app.fiduciaryId, app.type, input.get("links"), InputProcessor.getEmail(req), loginUserId);
+                        if (problem != null) {
+                            OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", problem, req.getRequestURI());
+                            return;
+                        }
+                    } else if (func.equalsIgnoreCase("remove_app_link")) {
+                        boolean linked = !AppPurposes.links(appId).isEmpty();
+                        AppLinkStore.remove(appId, app.fiduciaryId, loginUserId);
+                        // Without its link the App could use everything, which nobody approved.
+                        JSONObject state = new JSONObject();
+                        AppActivation.describe(state, appId, app.fiduciaryId, app.type);
+                        if (linked && AppActivation.ACTIVE.equals(state.get("activation"))) setActivation(appId, app, AppActivation.DEACTIVATED, req, loginUserId);
+                    } else if (func.equalsIgnoreCase("activate_app")) {
+                        List<String> problems = AppActivation.problems(appId, app.fiduciaryId, app.type);
+                        if (!problems.isEmpty()) {
+                            OutputProcessor.errorResponse(res, HttpServletResponse.SC_CONFLICT, "Conflict", "The App cannot be activated: " + String.join(" ", problems), req.getRequestURI());
+                            return;
+                        }
+                        setActivation(appId, app, AppActivation.ACTIVE, req, loginUserId);
+                    } else if (func.equalsIgnoreCase("deactivate_app")) {
+                        setActivation(appId, app, AppActivation.DEACTIVATED, req, loginUserId);
+                    }
+                    output = AppLinkStore.describe(appId, app.fiduciaryId);
+                    output.put("app_id", appId.toString());
+                    output.put("name", app.name);
+                    output.put("app_type", app.type);
+                    AppActivation.describe(output, appId, app.fiduciaryId, app.type);
+                    OutputProcessor.send(res, HttpServletResponse.SC_OK, output);
+                    break;
+                }
+
                 default:
                     OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "Unknown or unsupported '_func' value: " + func, req.getRequestURI());
                     break;
@@ -236,6 +310,114 @@ public class App implements Action {
         } catch (Exception e) {
             e.printStackTrace();
             OutputProcessor.errorResponse(res, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Internal Server Error", "An unexpected error occurred: " + e.getMessage(), req.getRequestURI());
+        }
+    }
+
+    private void setActivation(UUID appId, AppRow app, String state, HttpServletRequest req, UUID loginUserId) throws SQLException {
+        AppActivation.set(appId, state, InputProcessor.getEmail(req));
+        new Audit().logEventAsync("APP", app.fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE, loginUserId,
+                AppActivation.ACTIVE.equals(state) ? "APP_ACTIVATED" : "APP_DEACTIVATED", "app=" + appId);
+    }
+
+    private static final String SETUP_COLUMNS = "app_type, dpo_activation, (dpo_reviewed_at IS NOT NULL) AS dpo_reviewed, " +
+            "(SELECT string_agg(origin, ' ' ORDER BY origin) FROM app_origins o WHERE o.app_id = apps.id) AS origins, " +
+            "(SELECT COUNT(*) FROM app_policy_links l WHERE l.app_id = apps.id) AS link_count, " +
+            "(SELECT string_agg(l.policy_id, ' ' ORDER BY l.audience DESC) FROM app_policy_links l WHERE l.app_id = apps.id) AS linked_policies";
+
+    private static void putSetup(JSONObject app, ResultSet rs) throws SQLException {
+        app.put("app_type", rs.getString("app_type"));
+        app.put("activation", rs.getString("dpo_activation"));
+        app.put("reviewed", rs.getBoolean("dpo_reviewed"));
+        app.put("web_addresses", words(rs.getString("origins")));
+        app.put("linked", rs.getInt("link_count") > 0);
+        app.put("linked_policies", words(rs.getString("linked_policies")));
+    }
+
+    private static JSONArray words(String joined) {
+        JSONArray out = new JSONArray();
+        if (joined != null) for (String w : joined.split(" ")) out.add(w);
+        return out;
+    }
+
+    /** The type and web addresses asked for, checked; what is not named in the request stays as it is. */
+    private static final class AppSetup {
+        String type, problem;
+        final java.util.TreeSet<String> addresses = new java.util.TreeSet<>();
+
+        static AppSetup read(JSONObject input, String currentType, JSONArray currentAddresses) {
+            AppSetup s = new AppSetup();
+            Object type = input.get("app_type");
+            s.type = type == null ? currentType : type.toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (!java.util.Set.of("website", "walkin_desk", "mobile", "other").contains(s.type)) { s.problem = "'app_type' must be website, walkin_desk, mobile or other."; return s; }
+            Object given = input.get("web_addresses");
+            if (given == null) {
+                if (s.type.equals("website") && currentAddresses != null) for (Object a : currentAddresses) s.addresses.add(a.toString());
+                return s;
+            }
+            if (!(given instanceof JSONArray) || ((JSONArray) given).size() > OriginRules.MAX_ADDRESSES) {
+                s.problem = "'web_addresses' must be a list of at most " + OriginRules.MAX_ADDRESSES + " addresses."; return s;
+            }
+            if (!s.type.equals("website") && !((JSONArray) given).isEmpty()) { s.problem = "Only a website App has web addresses."; return s; }
+            for (Object a : (JSONArray) given) {
+                String origin = OriginRules.normalize(a == null ? null : a.toString(), Env.isProduction());
+                if (origin == null) { s.problem = "Not a web address the CMS accepts: '" + a + "'. Use https://host or https://host:port, without a path or wildcard."; return s; }
+                s.addresses.add(origin);
+            }
+            return s;
+        }
+    }
+
+    private void saveSetup(UUID appId, AppSetup setup, UUID loginUserId) throws SQLException {
+        PoolDB pool = new PoolDB(); Connection conn = null; UUID fid = null;
+        try {
+            conn = pool.getConnection();
+            conn.setAutoCommit(false);
+            boolean typeChanged;
+            try (PreparedStatement q = conn.prepareStatement("SELECT app_type FROM apps WHERE id = ?")) {
+                q.setObject(1, appId);
+                try (ResultSet r = q.executeQuery()) { typeChanged = r.next() && !setup.type.equals(r.getString(1)); }
+            }
+            if (typeChanged) AppActivation.reset(conn, appId);
+            try (PreparedStatement u = conn.prepareStatement("UPDATE apps SET app_type = ?, last_updated_at = NOW() WHERE id = ? RETURNING fiduciary_id")) {
+                u.setString(1, setup.type); u.setObject(2, appId);
+                try (ResultSet r = u.executeQuery()) { if (r.next()) fid = (UUID) r.getObject(1); }
+            }
+            try (PreparedStatement d = conn.prepareStatement("DELETE FROM app_origins WHERE app_id = ?")) {
+                d.setObject(1, appId); d.executeUpdate();
+            }
+            for (String origin : setup.addresses) {
+                try (PreparedStatement i = conn.prepareStatement("INSERT INTO app_origins (app_id, origin) VALUES (?, ?)")) {
+                    i.setObject(1, appId); i.setString(2, origin); i.executeUpdate();
+                }
+            }
+            conn.commit();
+        } catch (SQLException e) {
+            if (conn != null) conn.rollback();
+            throw e;
+        } finally {
+            pool.cleanup(null, null, conn);
+        }
+        new Audit().logEventAsync("ADMIN", fid, Constants.SERVICE_TYPE_ADMIN_CONSOLE, loginUserId, "APP_TYPE_AND_ADDRESSES_SET",
+                "ID:" + appId + " type=" + setup.type + " addresses=" + String.join(" ", setup.addresses));
+    }
+
+    private static final class AppRow {
+        UUID fiduciaryId; String name, type;
+    }
+
+    private AppRow findApp(UUID appId) throws SQLException {
+        PoolDB pool = new PoolDB(); Connection conn = null; PreparedStatement p = null; ResultSet r = null;
+        try {
+            conn = pool.getConnection();
+            p = conn.prepareStatement("SELECT fiduciary_id, name, app_type FROM apps WHERE id = ?");
+            p.setObject(1, appId);
+            r = p.executeQuery();
+            if (!r.next()) return null;
+            AppRow a = new AppRow();
+            a.fiduciaryId = (UUID) r.getObject(1); a.name = r.getString(2); a.type = r.getString(3);
+            return a;
+        } finally {
+            pool.cleanup(r, p, conn);
         }
     }
 
@@ -345,7 +527,7 @@ public class App implements Action {
                 "SELECT id, fiduciary_id, name, " +
                 DbEncryption.decryptCol("email_enc") + " AS email, " +
                 DbEncryption.decryptCol("phone_enc") + " AS phone, " +
-                "dpa_reference, processing_purposes, status, created_at, last_updated_at FROM apps WHERE status IS NOT NULL");
+                "dpa_reference, processing_purposes, status, created_at, last_updated_at, " + SETUP_COLUMNS + " FROM apps WHERE status IS NOT NULL");
         List<Object> params = new ArrayList<>();
         params.add(DbEncryption.key()); // param 1: decrypt key for email_enc
         params.add(DbEncryption.key()); // param 2: decrypt key for phone_enc
@@ -386,6 +568,7 @@ public class App implements Action {
                 app.put("dpa_reference", rs.getString("dpa_reference"));
                 app.put("processing_purposes", rs.getString("processing_purposes"));
                 app.put("status", rs.getString("status"));
+                putSetup(app, rs);
                 app.put("created_at", rs.getTimestamp("created_at").toInstant().toString());
                 app.put("last_updated_at", rs.getTimestamp("last_updated_at").toInstant().toString());
                 appsArray.add(app);
@@ -411,7 +594,7 @@ public class App implements Action {
         String sql = "SELECT id, fiduciary_id, name, " +
                 DbEncryption.decryptCol("email_enc") + " AS email, " +
                 DbEncryption.decryptCol("phone_enc") + " AS phone, " +
-                "dpa_reference, processing_purposes, status, created_at, last_updated_at FROM apps WHERE id = ? AND fiduciary_id = ?";
+                "dpa_reference, processing_purposes, status, created_at, last_updated_at, " + SETUP_COLUMNS + " FROM apps WHERE id = ? AND fiduciary_id = ?";
         try {
             conn = pool.getConnection();
             pstmt = conn.prepareStatement(sql);
@@ -430,6 +613,7 @@ public class App implements Action {
                 app.put("dpa_reference", rs.getString("dpa_reference"));
                 app.put("processing_purposes", rs.getString("processing_purposes"));
                 app.put("status", rs.getString("status"));
+                putSetup(app, rs);
                 app.put("created_at", rs.getTimestamp("created_at").toInstant().toString());
                 app.put("last_updated_at", rs.getTimestamp("last_updated_at").toInstant().toString());
                 return Optional.of(app);

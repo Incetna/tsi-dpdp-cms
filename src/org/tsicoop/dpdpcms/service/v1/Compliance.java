@@ -296,6 +296,28 @@ public class Compliance implements Action {
                     break;
                 }
 
+                case "list_purge_groups":
+                case "bulk_close_purges": {
+                    if (callerRole == null) { OutputProcessor.errorResponse(res, 403, "Forbidden", "Staff only.", req.getRequestURI()); return; }
+                    if (InputProcessor.rejectIfOperator(req, res)) return; // closing many at once is the DPO's decision
+                    UUID groupFid = "ADMIN".equalsIgnoreCase(callerRole) ? fiduciaryId : InputProcessor.getCallerFiduciaryId(req);
+                    if (groupFid == null) { OutputProcessor.errorResponse(res, 400, "Bad Request", "'fiduciary_id' is required.", req.getRequestURI()); return; }
+                    if (func.equalsIgnoreCase("list_purge_groups")) listPurgeGroups(groupFid, res);
+                    else bulkClosePurges(input, groupFid, loginUserId, res, req);
+                    break;
+                }
+
+                case "list_retention_reviews":
+                case "confirm_retention_reviews": {
+                    if (callerRole == null) { OutputProcessor.errorResponse(res, 403, "Forbidden", "Staff only.", req.getRequestURI()); return; }
+                    if (InputProcessor.rejectIfOperator(req, res)) return; // erasing overdue data is the DPO's decision
+                    UUID reviewFid = "ADMIN".equalsIgnoreCase(callerRole) ? fiduciaryId : InputProcessor.getCallerFiduciaryId(req);
+                    if (reviewFid == null) { OutputProcessor.errorResponse(res, 400, "Bad Request", "'fiduciary_id' is required.", req.getRequestURI()); return; }
+                    if (func.equalsIgnoreCase("list_retention_reviews")) listRetentionReviews(reviewFid, res);
+                    else confirmRetentionReviews(input, reviewFid, InputProcessor.getEmail(req), loginUserId, res, req);
+                    break;
+                }
+
                 default:
                     OutputProcessor.errorResponse(res, HttpServletResponse.SC_BAD_REQUEST, "Bad Request", "Unknown or unsupported '_func' value: " + func, req.getRequestURI());
                     break;
@@ -383,6 +405,80 @@ public class Compliance implements Action {
             pool.cleanup(rs, pstmt, conn);
         }
         return new JSONObject() {{ put("success", true); put("data", output); }};
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Overdue retention: purposes already past their date when db/30 was applied, purged only once the DPO confirms
+    // ---------------------------------------------------------------------------------------
+    private static final int REVIEW_BATCH = 500;
+
+    private void listRetentionReviews(UUID fid, HttpServletResponse res) throws SQLException {
+        PoolDB pool = new PoolDB(); Connection conn = null; PreparedStatement ps = null; ResultSet rs = null;
+        try {
+            conn = pool.getConnection();
+            ps = conn.prepareStatement("SELECT id, user_id, purpose_id, due_at, found_at, COUNT(*) OVER () AS total FROM retention_reviews " +
+                    "WHERE fiduciary_id = ? AND status = 'PENDING' ORDER BY due_at, user_id, purpose_id LIMIT " + REVIEW_BATCH);
+            ps.setObject(1, fid);
+            rs = ps.executeQuery();
+            JSONArray rows = new JSONArray();
+            long total = 0;
+            while (rs.next()) {
+                JSONObject r = new JSONObject();
+                r.put("id", rs.getString("id")); r.put("user_id", rs.getString("user_id")); r.put("purpose_id", rs.getString("purpose_id"));
+                r.put("due_at", rs.getTimestamp("due_at").toInstant().toString()); r.put("found_at", rs.getTimestamp("found_at").toInstant().toString());
+                rows.add(r);
+                total = rs.getLong("total");
+            }
+            JSONObject out = new JSONObject();
+            out.put("total", total); out.put("reviews", rows);
+            OutputProcessor.send(res, 200, out);
+        } finally { pool.cleanup(rs, ps, conn); }
+    }
+
+    /** Takes 'ids', or "all": true for the oldest batch, and raises the purges at once. */
+    private void confirmRetentionReviews(JSONObject input, UUID fid, String actor, UUID actorId, HttpServletResponse res, HttpServletRequest req) throws SQLException {
+        boolean all = Boolean.TRUE.equals(input.get("all"));
+        List<String> ids = new ArrayList<>();
+        if (!all && input.get("ids") instanceof JSONArray) for (Object o : (JSONArray) input.get("ids")) ids.add(UUID.fromString(String.valueOf(o)).toString());
+        if (!all && (ids.isEmpty() || ids.size() > REVIEW_BATCH)) {
+            OutputProcessor.errorResponse(res, 400, "Bad Request", "Give 'ids' (at most " + REVIEW_BATCH + ") or \"all\": true.", req.getRequestURI());
+            return;
+        }
+        java.util.Set<String> users = new java.util.LinkedHashSet<>();
+        long confirmed = 0, remaining = 0;
+        PoolDB pool = new PoolDB(); Connection conn = null; PreparedStatement ps = null; ResultSet rs = null;
+        try {
+            conn = pool.getConnection();
+            String pick = all ? "SELECT id FROM retention_reviews WHERE fiduciary_id = ? AND status = 'PENDING' ORDER BY due_at LIMIT " + REVIEW_BATCH
+                    : "SELECT id FROM retention_reviews WHERE fiduciary_id = ? AND id = ANY (?)";
+            ps = conn.prepareStatement("UPDATE retention_reviews SET status = 'CONFIRMED', confirmed_by = ?, confirmed_at = NOW() " +
+                    "WHERE status = 'PENDING' AND id IN (" + pick + ") RETURNING user_id");
+            ps.setString(1, actor == null ? "UNKNOWN" : actor);
+            ps.setObject(2, fid);
+            if (!all) ps.setArray(3, conn.createArrayOf("uuid", ids.toArray()));
+            rs = ps.executeQuery();
+            while (rs.next()) { users.add(rs.getString(1)); confirmed++; }
+            rs.close(); ps.close();
+            ps = conn.prepareStatement("SELECT COUNT(*) FROM retention_reviews WHERE fiduciary_id = ? AND status = 'PENDING'");
+            ps.setObject(1, fid);
+            rs = ps.executeQuery();
+            if (rs.next()) remaining = rs.getLong(1);
+        } finally { pool.cleanup(rs, ps, conn); }
+
+        long raised = 0, failed = 0;
+        for (String user : users) {
+            try { raised += new CESService().raiseDuePurges(fid, user); }
+            catch (Exception e) { failed++; System.err.println("[ERROR] Compliance.confirmRetentionReviews: " + e); } // stays confirmed: the nightly run raises it
+        }
+        JSONObject out = new JSONObject();
+        out.put("success", true); out.put("confirmed", confirmed); out.put("purge_requests_raised", raised);
+        out.put("principals_deferred", failed); out.put("remaining", remaining);
+        OutputProcessor.send(res, 200, out);
+        if (confirmed > 0) {
+            JSONObject ctx = new JSONObject();
+            ctx.put("confirmed", confirmed); ctx.put("purge_requests_raised", raised); ctx.put("principals", new ArrayList<>(users).toString());
+            new Audit().logEventAsync(actor == null ? "UNKNOWN" : actor, fid, Constants.SERVICE_TYPE_DPO_CONSOLE, actorId, "OVERDUE_PURGES_CONFIRMED", ctx.toJSONString());
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -614,6 +710,99 @@ public class Compliance implements Action {
      * Confirms the status of a purge request (called by DF/DP).
      * @throws SQLException if a database access error occurs.
      */
+    private static final int BULK_CLOSE_LIMIT = 500;
+    private static final String OPEN_PURGE = "pr.status NOT IN ('PURGE_COMPLETED', 'PURGE_CANCELLED')";
+    private static final String UNDER_HOLD = "(pr.status = 'LEGAL_HOLD_APPLIED' OR EXISTS (SELECT 1 FROM legal_holds h WHERE h.fiduciary_id = pr.fiduciary_id " +
+            "AND h.user_id = pr.user_id AND h.released_at IS NULL AND h.valid_until > NOW() AND (h.purpose_id IS NULL OR h.purpose_id = pr.purpose_id)))";
+
+    /** Open purge requests counted by App and purpose: how many can be closed together, and how many a legal hold keeps open. */
+    private void listPurgeGroups(UUID fid, HttpServletResponse res) throws SQLException {
+        JSONArray out = new JSONArray();
+        PoolDB pool = new PoolDB(); Connection conn = null;
+        try {
+            conn = pool.getConnection();
+            try (PreparedStatement p = conn.prepareStatement("SELECT pr.app_id, a.name, a.app_type, pr.purpose_id, " +
+                    "COUNT(*) FILTER (WHERE NOT " + UNDER_HOLD + ") AS open, COUNT(*) FILTER (WHERE " + UNDER_HOLD + ") AS held " +
+                    "FROM purge_requests pr JOIN apps a ON a.id = pr.app_id WHERE pr.fiduciary_id = ? AND " + OPEN_PURGE +
+                    " GROUP BY pr.app_id, a.name, a.app_type, pr.purpose_id ORDER BY a.name, pr.purpose_id")) {
+                p.setObject(1, fid);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) {
+                        JSONObject row = new JSONObject();
+                        row.put("app_id", r.getString("app_id"));
+                        row.put("app_name", r.getString("name"));
+                        row.put("app_type", r.getString("app_type"));
+                        row.put("purpose_id", r.getString("purpose_id"));
+                        row.put("open", r.getLong("open"));
+                        row.put("held", r.getLong("held"));
+                        out.add(row);
+                    }
+                }
+            }
+        } finally {
+            pool.cleanup(null, null, conn);
+        }
+        OutputProcessor.send(res, HttpServletResponse.SC_OK, out);
+    }
+
+    /**
+     * Completes one App's open purge requests for one purpose with the DPO's note, for an App with no backend to confirm
+     * them. Requests under a legal hold are left as they are. Each request closed is audited on its own.
+     */
+    private void bulkClosePurges(JSONObject input, UUID fid, UUID loginUserId, HttpServletResponse res, HttpServletRequest req) throws SQLException {
+        UUID app = null;
+        try { app = UUID.fromString(String.valueOf(input.get("app_id"))); } catch (IllegalArgumentException ignored) { }
+        String purposeId = input.get("purpose_id") == null ? "" : input.get("purpose_id").toString().trim();
+        String note = input.get("note") == null ? "" : input.get("note").toString().trim();
+        if (app == null || purposeId.isEmpty()) { OutputProcessor.errorResponse(res, 400, "Bad Request", "'app_id' and 'purpose_id' are required.", req.getRequestURI()); return; }
+        if (note.length() < PurgeRules.MIN_OBLIGATION_NOTE_CHARS || note.length() > PurgeRules.MAX_OBLIGATION_NOTE_CHARS) {
+            OutputProcessor.errorResponse(res, 400, "Bad Request", "'note' must say how the data was removed (" + PurgeRules.MIN_OBLIGATION_NOTE_CHARS + " to " + PurgeRules.MAX_OBLIGATION_NOTE_CHARS + " characters).", req.getRequestURI());
+            return;
+        }
+        List<String[]> closed = new ArrayList<>();
+        long remaining = 0;
+        PoolDB pool = new PoolDB(); Connection conn = null;
+        try {
+            conn = pool.getConnection();
+            String match = "pr.fiduciary_id = ? AND pr.app_id = ? AND pr.purpose_id = ? AND " + OPEN_PURGE + " AND NOT " + UNDER_HOLD;
+            try (PreparedStatement u = conn.prepareStatement("UPDATE purge_requests SET status = 'PURGE_COMPLETED', details = ?, confirmed_by = ?, " +
+                    "confirmed_by_type = 'OPERATOR', confirmed_at = NOW(), last_updated_at = NOW() WHERE status NOT IN ('PURGE_COMPLETED', 'PURGE_CANCELLED') " +
+                    "AND id IN (SELECT pr.id FROM purge_requests pr WHERE " + match + " ORDER BY pr.initiated_at LIMIT " + BULK_CLOSE_LIMIT + ") RETURNING id, user_id")) {
+                u.setString(1, note);
+                u.setString(2, loginUserId == null ? null : loginUserId.toString());
+                u.setObject(3, fid); u.setObject(4, app); u.setString(5, purposeId);
+                try (ResultSet r = u.executeQuery()) { while (r.next()) closed.add(new String[]{r.getString(1), r.getString(2)}); }
+            }
+            try (PreparedStatement c = conn.prepareStatement("SELECT COUNT(*) FROM purge_requests pr WHERE " + match)) {
+                c.setObject(1, fid); c.setObject(2, app); c.setString(3, purposeId);
+                try (ResultSet r = c.executeQuery()) { if (r.next()) remaining = r.getLong(1); }
+            }
+        } finally {
+            pool.cleanup(null, null, conn);
+        }
+        for (String[] done : closed) {
+            String details = "purge=" + done[0] + " app=" + app + " purpose=" + purposeId + " bulk close: " + note;
+            try {
+                new Audit().logEventSync(done[1], fid, Constants.SERVICE_TYPE_DPO_CONSOLE, loginUserId, Constants.EVENT_PURGE_COMPLETED, details);
+            } catch (SQLException e) {
+                System.err.println("[ERROR] Bulk purge close audit write failed (event stays queued): " + e.getMessage());
+            }
+            try {
+                new CESService().insertNotification("PRINCIPAL", done[1], fid.toString(), Constants.NOTIF_PURGE_CONFIRM);
+            } catch (SQLException e) {
+                e.printStackTrace(); // a notification failure must not undo the close
+            }
+            JSONObject payload = new JSONObject();
+            payload.put("id", done[0]); payload.put("status", Constants.EVENT_PURGE_COMPLETED); payload.put("details", note); payload.put("user_id", done[1]);
+            WebhookDispatcher.dispatch(fid.toString(), "PURGE", "purge_request_status_updated", payload);
+        }
+        JSONObject out = new JSONObject();
+        out.put("success", true);
+        out.put("closed", (long) closed.size());
+        out.put("remaining", remaining);
+        OutputProcessor.send(res, HttpServletResponse.SC_OK, out);
+    }
+
     private boolean updatePurgeStatus(UUID purgeRequestId, String confirmationStatus, String details, UUID loginUserId, UUID appId, String callerRole, Long claimedCount) throws SQLException {
         Connection conn = null;
         PreparedStatement pstmt = null;

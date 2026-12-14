@@ -95,6 +95,7 @@
             <div class="nav-divider" role="separator"></div>
             <a href="policies.html"    class="nav-link">Policies</a>
             <a href="ropa.html"        class="nav-link active">ROPA</a>
+            <a href="apps.html"        class="nav-link">Apps</a>
             <div class="nav-divider" role="separator"></div>
             <a href="principals.html"  class="nav-link">Principals</a>
             <a href="compliance.html"  class="nav-link">Compliance</a>
@@ -155,10 +156,15 @@
             </select>
             <select id="basis-filter" onchange="loadEntries()" class="field-input max-w-[200px]">
                 <option value="">All Legal Bases</option>
+                <option value="not_consent">Not consent (s.7 register)</option>
                 <option value="consent">Consent</option>
                 <option value="legal_obligation">Legal Obligation</option>
                 <option value="vital_interest">Vital Interest</option>
                 <option value="legitimate_use">Legitimate Use</option>
+            </select>
+            <select id="child-filter" onchange="loadEntries()" class="field-input max-w-[220px]" aria-label="Children">
+                <option value="">All purposes</option>
+                <option value="yes">Restricted for children (s.9(3))</option>
             </select>
         </div>
 
@@ -204,6 +210,10 @@
                         <div>
                             <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Retention</p>
                             <p id="v-retention" class="text-sm font-semibold text-slate-700 mt-1">-</p>
+                        </div>
+                        <div id="v-justification-wrap" class="col-span-2 hidden">
+                            <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Why this basis applies (s.7)</p>
+                            <p id="v-justification" class="text-sm text-slate-600 mt-1">-</p>
                         </div>
                         <div class="col-span-2">
                             <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Purpose</p>
@@ -318,7 +328,7 @@
     const AUTH_TOKEN = localStorage.getItem('authToken');
     const FIDUCIARY_ID = localStorage.getItem('fiduciary_id');
     if (localStorage.getItem('role') === 'OPERATOR') {
-        document.querySelectorAll('a[href="policies.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
+        document.querySelectorAll('a[href="policies.html"], a[href="apps.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
     }
 
     const REQUIRED_FIELDS = [
@@ -557,10 +567,12 @@
     async function wizDoApprove() {
         wizSetNext('Approving...', null);
         const failed = [];
+        wiz.notActivated = wiz.notActivated || [];
         for (const e of wiz.pendingEntries) {
             const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${AUTH_TOKEN}` }, body: JSON.stringify({ _func: 'publish_entry', id: e.id }) });
             let d = null; try { d = await res.json(); } catch (x) { /* not JSON */ }
             if (!(res.ok && d && d.success)) failed.push(e.activity_name + ': ' + ((d && d.missing_fields) ? 'missing ' + d.missing_fields.join(', ') : ((d && d.message) || res.status)));
+            else wiz.notActivated.push(...(d.warnings || []));
         }
         if (failed.length) {
             wiz.pendingEntries = await wizLoadPending();
@@ -578,10 +590,12 @@
         wizSetNext('Working...', null);
         let left = [];
         try { left = await wizLoadPending(); } catch (e) { /* ignore */ }
-        const live = !left.length;
+        const blocked = wiz.notActivated || [];
+        const live = !left.length && !blocked.length;
         const lines = ['<li>Purpose <b>' + esc(wiz.name) + '</b> is closed. Consent ended for ' + esc(wiz.invalidated) + ' principal(s); they have been notified.</li>'];
         if (wiz.items.length) {
-            lines.push('<li>Revised policy: ' + wiz.items.map(i => esc(i.policy_id) + ' v' + esc(i.version)).join(', ') + (live ? ' is <b>live</b>; the previous version is archived.' : ' is under review: ' + left.length + ' activit' + (left.length === 1 ? 'y still needs' : 'ies still need') + ' approval.') + '</li>');
+            lines.push('<li>Revised policy: ' + wiz.items.map(i => esc(i.policy_id) + ' v' + esc(i.version)).join(', ') + (live ? ' is <b>live</b>; the previous version is archived.' : blocked.length ? ' is under review.' : ' is under review: ' + left.length + ' activit' + (left.length === 1 ? 'y still needs' : 'ies still need') + ' approval.') + '</li>');
+            blocked.forEach(w => lines.push('<li class="text-red-700">' + esc(w) + '</li>'));
             if (live) lines.push('<li>The activity for this purpose has left the register.</li>');
         } else {
             lines.push('<li>No active policy lists this purpose, so there is no policy to revise.</li>');
@@ -605,7 +619,7 @@
             body: JSON.stringify({ _func: 'publish_entry', id })
         });
         let data = null; try { data = await res.json(); } catch (e) { /* not JSON */ }
-        if (res.ok && data && data.success) { loadEntries(); return true; }
+        if (res.ok && data && data.success) { if (data.warnings) alert(data.warnings.join('\n')); loadEntries(); return true; }
         alert(data && data.missing_fields ? 'Cannot approve. Missing fields:\n\u2022 ' + data.missing_fields.join('\n\u2022 ') : ((data && data.message) || 'Approval failed.'));
         return false;
     }
@@ -614,13 +628,16 @@
     async function approveAll(policyId, ids) {
         if (!confirm('Approve all ' + ids.length + ' pending activities of policy ' + policyId + '?\n\nYou can open View on any activity first to check its details. When all are approved, the new version goes live and replaces the previous one.')) return;
         const failed = [];
+        const warnings = new Set();
         for (const id of ids) {
             const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${AUTH_TOKEN}` }, body: JSON.stringify({ _func: 'publish_entry', id }) });
             let d = null; try { d = await res.json(); } catch (e) { /* not JSON */ }
             if (!(res.ok && d && d.success)) failed.push((d && d.missing_fields) ? id.slice(0, 8) + ': missing ' + d.missing_fields.join(', ') : id.slice(0, 8) + ': ' + ((d && d.message) || res.status));
+            else (d.warnings || []).forEach(w => warnings.add(w));
         }
         await loadEntries();
         if (failed.length) alert(failed.length + ' activit' + (failed.length === 1 ? 'y was' : 'ies were') + ' not approved:\n\u2022 ' + failed.join('\n\u2022 '));
+        if (warnings.size) alert([...warnings].join('\n'));
     }
 
     function toggleSidebar() {
@@ -654,7 +671,7 @@
             const res = await fetch(API, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${AUTH_TOKEN}` },
-                body: JSON.stringify({ _func: 'list_entries', fiduciary_id: FIDUCIARY_ID, status, legal_basis: basis, limit: 50 })
+                body: JSON.stringify({ _func: 'list_entries', fiduciary_id: FIDUCIARY_ID, status, legal_basis: basis, child_restricted: document.getElementById('child-filter').value === 'yes', limit: 50 })
             });
             if (res.status === 401) { handleLogout(); return; }
             const data = await res.json();
@@ -748,7 +765,7 @@
                 ${puNote}
             </td>
             <td class="px-4 py-4 text-xs font-mono text-indigo-600 whitespace-nowrap">${policy}</td>
-            <td class="px-4 py-4 text-xs text-slate-500 whitespace-nowrap capitalize">${(e.legal_basis||'').replace(/_/g,' ')}</td>
+            <td class="px-4 py-4 text-xs text-slate-500 whitespace-nowrap">${basisCell(e)}</td>
             <td class="px-4 py-4 whitespace-nowrap">${statusBadge(e.status)}</td>
             <td class="px-4 py-4 text-xs text-slate-500 whitespace-nowrap">${retention}</td>
             <td class="px-4 py-4 text-xs text-slate-500 text-center">v${e.version}</td>
@@ -756,6 +773,18 @@
         `;
         tr.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', () => approveEntry(b.dataset.approve, b.dataset.name)));
         return tr;
+    }
+
+    // Legal basis with its s.7 clause; a basis other than consent with no justification is flagged (a warning, not a block).
+    function basisLabel(e) {
+        const b = (e.legal_basis || '').replace(/_/g, ' ');
+        return b ? b.charAt(0).toUpperCase() + b.slice(1) + (e.s7_clause ? ' · s.' + e.s7_clause : '') : '-';
+    }
+    function basisCell(e) {
+        const nonConsent = e.legal_basis && e.legal_basis !== 'consent';
+        const missing = nonConsent && !e.basis_justification;
+        return esc(basisLabel(e)) + (missing ? '<div class="text-[10px] font-bold text-amber-700 mt-0.5" title="The policy gives no legitimate_use_justification for this purpose">NO JUSTIFICATION</div>' : '')
+            + (e.child_restricted ? '<div class="text-[10px] font-bold text-rose-700 mt-0.5" title="Tracking, behavioural monitoring or targeted advertising: never for a child (DPDP Act s.9(3))">NOT FOR CHILDREN</div>' : '');
     }
 
     function parseArr(val) {
@@ -785,7 +814,10 @@
             vab.onclick = async () => { const ok = await approveEntry(e.id, e.activity_name); if (ok) closeViewModal(); };
             document.getElementById('view-modal-title').textContent   = e.activity_name || 'Entry';
             document.getElementById('view-modal-subtitle').textContent = `ID: ${e.id} • Status: ${e.status} • v${e.version}`;
-            document.getElementById('v-legal-basis').textContent   = (e.legal_basis || '-').replace(/_/g,' ');
+            document.getElementById('v-legal-basis').textContent   = basisLabel(e) + (e.child_restricted ? ' · not for children (s.9(3))' : '');
+            const nonConsent = e.legal_basis && e.legal_basis !== 'consent';
+            document.getElementById('v-justification-wrap').classList.toggle('hidden', !nonConsent);
+            document.getElementById('v-justification').textContent  = e.basis_justification || 'Not given in the policy (legitimate_use_justification).';
             document.getElementById('v-purpose').textContent        = e.purpose || '-';
             document.getElementById('v-retention').textContent      = e.retention_period_days ? `${e.retention_period_days} days (${e.retention_start_event || '-'})` : '-';
             document.getElementById('v-security').textContent       = e.security_measures || '-';
@@ -875,7 +907,7 @@
         const res = await fetch(API, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${AUTH_TOKEN}` },
-            body: JSON.stringify({ _func: 'export_ropa', fiduciary_id: FIDUCIARY_ID })
+            body: JSON.stringify({ _func: 'export_ropa', fiduciary_id: FIDUCIARY_ID, legal_basis: document.getElementById('basis-filter').value, child_restricted: document.getElementById('child-filter').value === 'yes' })
         });
         if (!res.ok) { alert('Export failed.'); return; }
         const blob = await res.blob();
@@ -967,11 +999,13 @@
                   <div class="entry-title">${e.activity_name}</div>
                   <div style="font-size:0.78rem;color:#64748b;margin-top:3px">v${e.version} &nbsp;·&nbsp; DPO: ${e.dpo_id||'-'}</div>
                 </div>
-                <div><span class="badge badge-active">ACTIVE</span> &nbsp;<span class="badge badge-consent">${(e.legal_basis||'').toUpperCase()}</span></div>
+                <div><span class="badge badge-active">ACTIVE</span> &nbsp;<span class="badge badge-consent">${esc(basisLabel(e).toUpperCase())}</span>${e.child_restricted ? ' &nbsp;<span class="badge" style="background:#ffe4e6;color:#9f1239">NOT FOR CHILDREN</span>' : ''}</div>
               </div>
 
               <div class="section-title">Purpose</div>
               <p style="font-size:0.88rem;margin:0;line-height:1.6">${e.purpose||'-'}</p>
+              ${e.legal_basis && e.legal_basis !== 'consent' ? `<div class="section-title">Why this basis applies (s.7)</div>
+              <p style="font-size:0.88rem;margin:0;line-height:1.6">${esc(e.basis_justification || 'Not given in the policy.')}</p>` : ''}
 
               <div class="section-title">Data Subject Categories</div>
               ${chips(subjects)}
@@ -1078,5 +1112,6 @@
     window.retireEntry = retireEntry;
     window.exportRopa  = exportRopa;
 </script>
+<script src="auditor.js"></script>
 </body>
 </html>

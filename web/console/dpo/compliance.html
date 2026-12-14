@@ -170,6 +170,7 @@
             <div class="nav-divider" role="separator"></div>
             <a href="policies.html" class="nav-link">Policies</a>
             <a href="ropa.html" class="nav-link">ROPA</a>
+            <a href="apps.html" class="nav-link">Apps</a>
             <div class="nav-divider" role="separator"></div>
             <a href="principals.html" class="nav-link">Principals</a>
             <a href="compliance.html" class="nav-link active">Compliance</a>
@@ -211,12 +212,59 @@
     <nav id="compliance-tabs" class="flex flex-wrap gap-1 border-b border-slate-200 mb-6" aria-label="Compliance sections">
         <button type="button" data-tab="purges" onclick="showComplianceTab('purges')" class="compliance-tab">Search &amp; Filter</button>
         <button type="button" id="tab-holds" data-tab="holds" onclick="showComplianceTab('holds')" class="compliance-tab">Legal Holds</button>
+        <button type="button" id="tab-overdue" data-tab="overdue" onclick="showComplianceTab('overdue')" class="compliance-tab inline-flex items-center gap-2">
+            Overdue Retention
+            <span id="overdue-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500 text-white"></span>
+        </button>
+        <button type="button" id="tab-bulk" data-tab="bulk" onclick="showComplianceTab('bulk')" class="compliance-tab">Close by App</button>
         <button type="button" id="tab-webhooks" data-tab="webhooks" onclick="showComplianceTab('webhooks')" class="compliance-tab inline-flex items-center gap-2">
             Webhook Deliveries
             <span id="webhook-failed-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-600 text-white"></span>
         </button>
         <button type="button" data-tab="jobs" onclick="showComplianceTab('jobs')" class="compliance-tab">View Jobs</button>
     </nav>
+
+    <!-- Overdue retention awaiting the DPO -->
+    <div class="card hidden" id="overdue-card">
+        <h2 class="text-lg font-bold text-slate-700 mb-2 tracking-tight">Overdue Retention</h2>
+        <p class="text-sm text-slate-600 mb-4">These purposes were already past their retention date when collection dates were introduced.
+            No purge is raised until you confirm. The list is filled by the compliance check, so run it first after an upgrade.</p>
+        <div class="flex flex-wrap items-center gap-3 mb-3">
+            <button type="button" id="overdue-confirm-selected" class="primary-bg text-white px-4 py-2 rounded-md text-sm font-medium">Raise purges for selected</button>
+            <button type="button" id="overdue-confirm-all" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-md text-sm font-medium">Raise purges for all</button>
+            <span id="overdue-count" class="text-sm text-gray-500"></span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full divide-y divide-gray-200 text-xs">
+                <thead><tr class="table-header">
+                    <th class="px-2 py-2 w-8"><input type="checkbox" id="overdue-select-all" aria-label="Select all listed"></th>
+                    <th class="px-2 py-2 text-left">User ID</th>
+                    <th class="px-2 py-2 text-left">Purpose ID</th>
+                    <th class="px-2 py-2 text-left">Fell due</th>
+                </tr></thead>
+                <tbody id="overdue-table-body" class="bg-white divide-y divide-gray-200"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Bulk close by App and purpose -->
+    <div class="card hidden" id="bulk-card">
+        <h2 class="text-lg font-bold text-slate-700 mb-2 tracking-tight">Close by App and Purpose</h2>
+        <p class="text-sm text-slate-600 mb-4">For an App with no backend to confirm its own purges, such as a website that only keeps data in the browser.
+            Closing records the purges as completed on your word, with your note, and audits each one. Requests under a legal hold stay open.</p>
+        <div class="overflow-x-auto">
+            <table class="w-full divide-y divide-gray-200 text-xs">
+                <thead><tr class="table-header">
+                    <th class="px-2 py-2 text-left">App</th>
+                    <th class="px-2 py-2 text-left">Purpose ID</th>
+                    <th class="px-2 py-2 text-left">Open</th>
+                    <th class="px-2 py-2 text-left">On legal hold</th>
+                    <th class="px-2 py-2"></th>
+                </tr></thead>
+                <tbody id="bulk-table-body" class="bg-white divide-y divide-gray-200"></tbody>
+            </table>
+        </div>
+    </div>
 
     <!-- Purge Request List Card -->
     <div class="card" id="purges-card">
@@ -478,7 +526,7 @@
     const IS_OPERATOR = localStorage.getItem('role') === 'OPERATOR';
     if (IS_OPERATOR) {
         document.querySelectorAll('#new-status option[value="PURGE_CANCELLED"], #new-status option[value="LEGAL_HOLD_APPLIED"]').forEach(o => o.remove());
-        document.querySelectorAll('a[href="policies.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
+        document.querySelectorAll('a[href="policies.html"], a[href="apps.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
         document.getElementById('run-compliance-check-btn').remove();
         document.getElementById('tab-webhooks').remove();
         document.getElementById('webhooks-card').remove();
@@ -931,8 +979,81 @@
         });
         loadHolds();
     }
+    // --- Overdue retention (DPO / ADMIN only) ---
+    async function loadOverdue() {
+        const body = document.getElementById('overdue-table-body');
+        const badge = document.getElementById('overdue-badge');
+        const r = await holdApi('list_retention_reviews');
+        const row = text => `<tr><td colspan="4" class="p-3 text-center text-gray-500">${esc(text)}</td></tr>`;
+        document.getElementById('overdue-select-all').checked = false;
+        if (!r.ok || !r.data || !Array.isArray(r.data.reviews)) { body.innerHTML = row('Could not load the list.'); return; }
+        badge.textContent = r.data.total;
+        badge.classList.toggle('hidden', !r.data.total);
+        document.getElementById('overdue-count').textContent = r.data.total > r.data.reviews.length
+            ? `Showing the oldest ${r.data.reviews.length} of ${r.data.total}` : `${r.data.total} waiting`;
+        body.innerHTML = r.data.reviews.length ? r.data.reviews.map(v => `<tr>
+            <td class="px-2 py-2 text-center"><input type="checkbox" class="overdue-pick" value="${esc(v.id)}"></td>
+            <td class="px-2 py-2">${esc(v.user_id)}</td>
+            <td class="px-2 py-2">${esc(v.purpose_id)}</td>
+            <td class="px-2 py-2">${esc(new Date(v.due_at).toLocaleDateString())}</td>
+        </tr>`).join('') : row('Nothing is waiting.');
+    }
+    async function confirmOverdue(extra, what) {
+        if (!confirm(`Raise purge requests for ${what}? Apps will be told to erase the data, and consent for it will stop validating.`)) return;
+        const r = await holdApi('confirm_retention_reviews', extra);
+        if (!r.ok) return alert('Could not confirm: ' + ((r.data && r.data.message) || 'error'));
+        alert(`${r.data.purge_requests_raised} purge request(s) raised.` +
+            (r.data.principals_deferred ? ` ${r.data.principals_deferred} principal(s) will be handled by the next compliance check.` : '') +
+            (r.data.remaining ? ` ${r.data.remaining} still waiting.` : ''));
+        loadOverdue(); loadPurgeRequests();
+    }
+    if (IS_OPERATOR) {
+        document.getElementById('overdue-card').remove();
+        document.getElementById('tab-overdue').remove();
+    } else {
+        document.getElementById('overdue-select-all').addEventListener('change', e =>
+            document.querySelectorAll('.overdue-pick').forEach(c => c.checked = e.target.checked));
+        document.getElementById('overdue-confirm-selected').addEventListener('click', () => {
+            const ids = [...document.querySelectorAll('.overdue-pick:checked')].map(c => c.value);
+            if (!ids.length) return alert('Select at least one row.');
+            confirmOverdue({ ids }, `${ids.length} selected row(s)`);
+        });
+        document.getElementById('overdue-confirm-all').addEventListener('click', () => confirmOverdue({ all: true }, 'every waiting row (up to 500 at a time)'));
+        loadOverdue();
+    }
+
+    // --- Close by App and purpose (DPO / ADMIN only) ---
+    async function loadPurgeGroups() {
+        const body = document.getElementById('bulk-table-body');
+        const row = text => `<tr><td colspan="5" class="p-3 text-center text-gray-500">${esc(text)}</td></tr>`;
+        const r = await holdApi('list_purge_groups');
+        if (!r.ok || !Array.isArray(r.data)) { body.innerHTML = row('Could not load the list.'); return; }
+        if (!r.data.length) { body.innerHTML = row('No App has open purge requests.'); return; }
+        body.innerHTML = r.data.map((g, i) => `<tr>
+            <td class="px-2 py-2">${esc(g.app_name)} <span class="text-gray-400">${esc(g.app_type === 'walkin_desk' ? 'walk-in desk' : g.app_type)}</span></td>
+            <td class="px-2 py-2">${esc(g.purpose_id)}</td>
+            <td class="px-2 py-2">${esc(g.open)}</td>
+            <td class="px-2 py-2">${esc(g.held)}</td>
+            <td class="px-2 py-2 text-right">${g.open ? `<button type="button" class="text-indigo-600 hover:text-indigo-900 font-medium" data-close="${i}">Close ${esc(g.open)}</button>` : ''}</td>
+        </tr>`).join('');
+        body.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', async () => {
+            const g = r.data[Number(b.dataset.close)];
+            const note = prompt(`Close ${g.open} purge request(s) of ${g.app_name} for ${g.purpose_id} as completed.\nHow was the data removed? (at least 10 characters)`);
+            if (note === null) return;
+            if (note.trim().length < 10) return alert('A note of at least 10 characters is required.');
+            const done = await holdApi('bulk_close_purges', { app_id: g.app_id, purpose_id: g.purpose_id, note: note.trim() });
+            if (!done.ok) return alert('Could not close: ' + ((done.data && done.data.message) || 'error'));
+            alert(`${done.data.closed} purge request(s) closed.` + (done.data.remaining ? ` ${done.data.remaining} still open: close again to continue.` : ''));
+            loadPurgeGroups();
+        }));
+    }
+    if (IS_OPERATOR) {
+        document.getElementById('bulk-card').remove();
+        document.getElementById('tab-bulk').remove();
+    }
+
     // Sub-menu: Search & Filter and Legal Holds switch in place; the other two entries open elsewhere.
-    const COMPLIANCE_TABS = { purges: 'purges-card', holds: 'holds-card', webhooks: 'webhooks-card', jobs: 'jobs-card' };
+    const COMPLIANCE_TABS = { purges: 'purges-card', holds: 'holds-card', overdue: 'overdue-card', bulk: 'bulk-card', webhooks: 'webhooks-card', jobs: 'jobs-card' };
     function showComplianceTab(name, initial) {
         if (!COMPLIANCE_TABS[name] || !document.getElementById(COMPLIANCE_TABS[name])) name = 'purges'; // unknown, or hidden for this role
         Object.entries(COMPLIANCE_TABS).forEach(([tab, cardId]) => {
@@ -942,6 +1063,8 @@
         document.querySelectorAll('#compliance-tabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
         try { history.replaceState(null, '', name === 'purges' ? location.pathname + location.search : '#' + name); } catch (e) {}
         if (name === 'purges') { if (!initial) loadPurgeRequests(); } // first paint: the init code below loads it once operator names are known
+        else if (name === 'overdue') loadOverdue();
+        else if (name === 'bulk') loadPurgeGroups();
         else if (name === 'webhooks') loadWebhookDeliveries();
         else if (name === 'jobs') loadCesJobs();
     }
@@ -1027,5 +1150,6 @@
     window.loadCesJobs = loadCesJobs;
     window.handleLogout = () => { localStorage.clear(); window.location.href = "../index.html"; };
 </script>
+<script src="auditor.js"></script>
 </body>
 </html>

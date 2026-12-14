@@ -3,6 +3,7 @@ package org.tsicoop.dpdpcms.service.v1;
 import org.tsicoop.dpdpcms.framework.*;
 import org.tsicoop.dpdpcms.util.Constants;
 import org.tsicoop.dpdpcms.util.AppVersion;
+import org.tsicoop.dpdpcms.util.LegalBasis;
 import org.tsicoop.dpdpcms.util.PolicyCache;
 import org.tsicoop.dpdpcms.util.PolicyVersion;
 import org.tsicoop.dpdpcms.util.RopaDeriver;
@@ -178,11 +179,14 @@ public class Ropa implements Action {
                 "ROPA_ENTRY_PUBLISHED", "id:" + entryId);
 
         // Activate each linked policy if all its non-retired ROPA entries are now active
+        JSONArray notActivated = new JSONArray();
         for (String policyId : parseLinkedPolicyIds(existing.get("linked_policy_ids"))) {
-            activatePolicyIfComplete(policyId, fiduciaryId);
+            String refusal = activatePolicyIfComplete(policyId, fiduciaryId);
+            if (refusal != null) notActivated.add("Policy '" + policyId + "' was not made live. " + refusal);
         }
 
         JSONObject out = new JSONObject();
+        if (!notActivated.isEmpty()) out.put("warnings", notActivated);
         out.put("success", true);
         out.put("message", "ROPA entry published.");
         OutputProcessor.send(res, HttpServletResponse.SC_OK, out);
@@ -222,10 +226,11 @@ public class Ropa implements Action {
         String statusFilter    = (String) input.get("status");
         String legalBasisFilter = (String) input.get("legal_basis");
         String appIdStr        = (String) input.get("app_id");
+        boolean childOnly      = Boolean.TRUE.equals(input.get("child_restricted"));
         int page  = (input.get("page")  instanceof Long) ? ((Long) input.get("page")).intValue()  : 1;
         int limit = (input.get("limit") instanceof Long) ? ((Long) input.get("limit")).intValue() : 20;
 
-        JSONArray entries = listEntries(fiduciaryId, statusFilter, legalBasisFilter, appIdStr, page, limit);
+        JSONArray entries = listEntries(fiduciaryId, statusFilter, legalBasisFilter, appIdStr, childOnly, page, limit);
         OutputProcessor.send(res, HttpServletResponse.SC_OK, entries);
     }
 
@@ -269,6 +274,14 @@ public class Ropa implements Action {
         if (rejectIfNotOwnFiduciary(fiduciaryId, req, res)) return;
 
         JSONArray entries = listEntriesWithConsentCount(fiduciaryId);
+        // The same legal-basis filter as the list: "not_consent" exports the legitimate-use register.
+        String basis = (String) input.get("legal_basis");
+        if (basis != null && !basis.isEmpty()) {
+            entries.removeIf(o -> "not_consent".equals(basis)
+                    ? "consent".equals(((JSONObject) o).get("legal_basis"))
+                    : !basis.equals(((JSONObject) o).get("legal_basis")));
+        }
+        if (Boolean.TRUE.equals(input.get("child_restricted"))) entries.removeIf(o -> !Boolean.TRUE.equals(((JSONObject) o).get("child_restricted")));
 
         res.setContentType("text/csv; charset=UTF-8");
         res.setHeader("Content-Disposition", "attachment; filename=\"ropa_export.csv\"");
@@ -277,7 +290,7 @@ public class Ropa implements Action {
         StringWriter sw = new StringWriter();
         CsvWriter csv = new CsvWriter(sw, ',');
         csv.writeRecord(new String[]{
-            "ID", "Activity Name", "Purpose", "Legal Basis", "Data Categories",
+            "ID", "Activity Name", "Purpose", "Legal Basis", "S.7 Clause", "Basis Justification", "Restricted For Children", "Data Categories",
             "Data Subject Categories", "Retention Period Days", "Retention Start Event",
             "Processors", "Cross Border Transfers", "Security Measures",
             "Status", "Version", "Created At", "Active Consent Count", "Withdrawn Consent Count"
@@ -287,6 +300,8 @@ public class Ropa implements Action {
             JSONObject e = (JSONObject) obj;
             csv.writeRecord(new String[]{
                 s(e, "id"), s(e, "activity_name"), s(e, "purpose"), s(e, "legal_basis"),
+                s(e, "s7_clause"), s(e, "basis_justification"),
+                Boolean.TRUE.equals(e.get("child_restricted")) ? "yes" : "no",
                 s(e, "data_categories"), s(e, "data_subject_categories"),
                 e.get("retention_period_days") != null ? e.get("retention_period_days").toString() : "",
                 s(e, "retention_start_event"), s(e, "processors"), s(e, "cross_border_transfers"),
@@ -392,6 +407,8 @@ public class Ropa implements Action {
         appendIfPresent(sql, params, input, "activity_name",           false);
         appendIfPresent(sql, params, input, "purpose",                  false);
         appendIfPresent(sql, params, input, "legal_basis",              false);
+        appendIfPresent(sql, params, input, "s7_clause",                false);
+        appendIfPresent(sql, params, input, "basis_justification",      false);
         appendIfPresent(sql, params, input, "data_categories",          true);
         appendIfPresent(sql, params, input, "data_subject_categories",  true);
         appendIfPresent(sql, params, input, "processors",               true);
@@ -499,7 +516,7 @@ public class Ropa implements Action {
         String sql = "SELECT id, fiduciary_id, app_id, activity_name, purpose, legal_basis, " +
                 "data_categories, data_subject_categories, retention_period_days, retention_start_event, " +
                 "processors, cross_border_transfers, security_measures, dpo_id, linked_policy_ids, " +
-                "source_purpose_id, status, version, created_at, updated_at FROM ropa_entries WHERE id = ?";
+                "source_purpose_id, status, version, created_at, updated_at, s7_clause, basis_justification, child_restricted FROM ropa_entries WHERE id = ?";
 
         PoolDB pool = new PoolDB();
         Connection conn = null;
@@ -517,12 +534,12 @@ public class Ropa implements Action {
     }
 
     private JSONArray listEntries(UUID fiduciaryId, String statusFilter, String legalBasisFilter,
-                                   String appIdStr, int page, int limit) throws SQLException {
+                                   String appIdStr, boolean childOnly, int page, int limit) throws SQLException {
         StringBuilder sql = new StringBuilder(
                 "SELECT r.id, r.fiduciary_id, r.app_id, r.activity_name, r.purpose, r.legal_basis, " +
                 "r.data_categories, r.data_subject_categories, r.retention_period_days, r.retention_start_event, " +
                 "r.processors, r.cross_border_transfers, r.security_measures, r.dpo_id, r.linked_policy_ids, " +
-                "r.source_purpose_id, r.status, r.version, r.created_at, r.updated_at, " +
+                "r.source_purpose_id, r.status, r.version, r.created_at, r.updated_at, r.s7_clause, r.basis_justification, r.child_restricted, " +
                 "COUNT(*) FILTER (WHERE c.consent_granted = TRUE) AS consent_count, " +
                 "COUNT(*) FILTER (WHERE c.consent_granted = FALSE) AS inactive_consent_count " +
                 "FROM ropa_entries r " +
@@ -541,10 +558,13 @@ public class Ropa implements Action {
             sql.append(" AND r.status = ?");
             params.add(statusFilter);
         }
-        if (legalBasisFilter != null && !legalBasisFilter.isEmpty()) {
+        if ("not_consent".equals(legalBasisFilter)) {
+            sql.append(" AND r.legal_basis <> 'consent'"); // the legitimate-use register
+        } else if (legalBasisFilter != null && !legalBasisFilter.isEmpty()) {
             sql.append(" AND r.legal_basis = ?");
             params.add(legalBasisFilter);
         }
+        if (childOnly) sql.append(" AND r.child_restricted"); // purposes a child may not be given (DPDP s.9(3))
         if (appIdStr != null && !appIdStr.isEmpty()) {
             sql.append(" AND r.app_id = ?");
             try { params.add(UUID.fromString(appIdStr)); } catch (Exception ignored) {}
@@ -627,6 +647,9 @@ public class Ropa implements Action {
         e.put("version",                rs.getLong("version"));
         e.put("created_at",             rs.getTimestamp("created_at").toInstant().toString());
         e.put("updated_at",             rs.getTimestamp("updated_at").toInstant().toString());
+        e.put("s7_clause",              rs.getString("s7_clause"));
+        e.put("basis_justification",    rs.getString("basis_justification"));
+        e.put("child_restricted",       rs.getBoolean("child_restricted"));
         return e;
     }
 
@@ -658,7 +681,7 @@ public class Ropa implements Action {
         String sql = "SELECT r.id, r.fiduciary_id, r.app_id, r.activity_name, r.purpose, r.legal_basis, " +
                 "r.data_categories, r.data_subject_categories, r.retention_period_days, r.retention_start_event, " +
                 "r.processors, r.cross_border_transfers, r.security_measures, r.dpo_id, r.linked_policy_ids, " +
-                "r.source_purpose_id, r.status, r.version, r.created_at, r.updated_at, " +
+                "r.source_purpose_id, r.status, r.version, r.created_at, r.updated_at, r.s7_clause, r.basis_justification, r.child_restricted, " +
                 "COUNT(*) FILTER (WHERE c.consent_granted = TRUE) AS consent_count, " +
                 "COUNT(*) FILTER (WHERE c.consent_granted = FALSE) AS inactive_consent_count " +
                 "FROM ropa_entries r " +
@@ -793,7 +816,34 @@ public class Ropa implements Action {
         return ids;
     }
 
-    void activatePolicyIfComplete(String policyId, UUID fiduciaryId) {
+    /** The purposes whose legal basis changes when {@code newest} replaces the live version; empty when nothing is live yet. */
+    private static List<String> basisChanges(Connection conn, String policyId, UUID fiduciaryId, String newest) {
+        Savepoint sp = null; // a failed read must not abort the activation's transaction
+        try { sp = conn.setSavepoint(); } catch (SQLException ignored) {}
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT status, policy_content FROM consent_policies WHERE id = ? AND fiduciary_id = ? " +
+                "AND ((status = 'ACTIVE') OR (status = 'UNDER_REVIEW' AND version = ?)) ORDER BY created_at DESC")) {
+            ps.setString(1, policyId); ps.setObject(2, fiduciaryId); ps.setString(3, newest);
+            JSONObject live = null, next = null;
+            try (ResultSet r = ps.executeQuery()) {
+                while (r.next()) {
+                    JSONObject content = (JSONObject) new JSONParser().parse(r.getString("policy_content"));
+                    if ("ACTIVE".equals(r.getString("status"))) { if (live == null) live = content; }
+                    else next = content;
+                }
+            }
+            List<String> out = new ArrayList<>();
+            if (live != null && next != null) for (String c : LegalBasis.changes(live, next)) out.add("version " + newest + ", " + c);
+            return out;
+        } catch (Exception e) {
+            if (sp != null) try { conn.rollback(sp); } catch (SQLException ignored) {}
+            System.err.println("Legal basis changes not read for " + policyId + ": " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    /** @return why a complete policy was not made live, or null */
+    String activatePolicyIfComplete(String policyId, UUID fiduciaryId) {
         String countSql = "SELECT COUNT(*) FROM ropa_entries " +
                 "WHERE linked_policy_ids @> ?::jsonb AND fiduciary_id = ? " +
                 "AND status NOT IN ('active', 'retired')";
@@ -814,6 +864,7 @@ public class Ropa implements Action {
                 // A new version supersedes the one that is live: archive it as the new one goes live, together.
                 conn.setAutoCommit(false);
                 int archived, activated;
+                List<String> basisChanges = new ArrayList<>();
                 try {
                     // Only the newest version under review goes live; the live one and any older version still under review are superseded.
                     String newest = null;
@@ -822,14 +873,32 @@ public class Ropa implements Action {
                         nv.setString(1, policyId); nv.setObject(2, fiduciaryId);
                         try (ResultSet nr = nv.executeQuery()) { if (nr.next()) newest = nr.getString(1); }
                     }
+                    org.tsicoop.dpdpcms.util.PersonaStore.Refusal refusal = newest == null ? null
+                            : org.tsicoop.dpdpcms.util.PersonaStore.checkActivation(conn, fiduciaryId, policyId, newest);
+                    if (refusal != null) {
+                        conn.rollback();
+                        new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE,
+                                fiduciaryId, "POLICY_ACTIVATION_REFUSED", "policy:" + policyId + ", " + refusal.message);
+                        return refusal.message;
+                    }
+                    if (newest != null) basisChanges = basisChanges(conn, policyId, fiduciaryId, newest);
                     if (newest == null) { archived = 0; activated = 0; }
                     else {
+                        // "Ask everyone again" chosen for a version that this one overtakes before it went live still applies.
+                        try (PreparedStatement ak = conn.prepareStatement(
+                                "UPDATE consent_policies n SET ask_everyone_again = TRUE, ask_again_reason = o.ask_again_reason FROM " +
+                                "(SELECT ask_again_reason FROM consent_policies WHERE id = ? AND fiduciary_id = ? AND status = 'UNDER_REVIEW' AND version <> ? AND ask_everyone_again ORDER BY created_at DESC LIMIT 1) o " +
+                                "WHERE n.id = ? AND n.fiduciary_id = ? AND n.version = ? AND NOT n.ask_everyone_again")) {
+                            ak.setString(1, policyId); ak.setObject(2, fiduciaryId); ak.setString(3, newest);
+                            ak.setString(4, policyId); ak.setObject(5, fiduciaryId); ak.setString(6, newest);
+                            ak.executeUpdate();
+                        }
                         try (PreparedStatement ar = conn.prepareStatement(
                                 "UPDATE consent_policies SET status = 'ARCHIVED', last_updated_at = NOW() WHERE id = ? AND fiduciary_id = ? AND status IN ('ACTIVE', 'UNDER_REVIEW') AND version <> ?")) {
                             ar.setString(1, policyId); ar.setObject(2, fiduciaryId); ar.setString(3, newest);
                             archived = ar.executeUpdate();
                         }
-                        pstmt = conn.prepareStatement("UPDATE consent_policies SET status = 'ACTIVE', last_updated_at = NOW() WHERE id = ? AND fiduciary_id = ? AND version = ? AND status = 'UNDER_REVIEW'");
+                        pstmt = conn.prepareStatement("UPDATE consent_policies SET status = 'ACTIVE', went_live_at = clock_timestamp(), last_updated_at = NOW() WHERE id = ? AND fiduciary_id = ? AND version = ? AND status = 'UNDER_REVIEW'");
                         pstmt.setString(1, policyId); pstmt.setObject(2, fiduciaryId); pstmt.setString(3, newest);
                         activated = pstmt.executeUpdate();
                     }
@@ -855,6 +924,19 @@ public class Ropa implements Action {
                 if (activated > 0) {
                     new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE,
                             fiduciaryId, "POLICY_ACTIVATED_BY_DPO", "policy:" + policyId);
+                    // One event for each purpose whose legal basis (type or s.7 clause) differs from the version it replaces.
+                    for (String change : basisChanges) {
+                        new Audit().logEventAsync("DPO", fiduciaryId, Constants.SERVICE_TYPE_DPO_CONSOLE,
+                                fiduciaryId, "LEGAL_BASIS_CHANGED", "policy:" + policyId + ", " + change);
+                    }
+                    // One signed event to the fiduciary when the new version asks anyone to answer again; the fiduciary's own
+                    // systems decide how to reach its principals (the CMS holds no contact details for them).
+                    try {
+                        JSONObject again = org.tsicoop.dpdpcms.util.ReconsentStore.onActivation(fiduciaryId, policyId);
+                        if (again != null) org.tsicoop.dpdpcms.framework.WebhookDispatcher.dispatch(fiduciaryId.toString(), "NOTIFICATION", "policy_reconsent_required", again);
+                    } catch (Exception ex) {
+                        System.err.println("Re-consent event not sent for " + policyId + ": " + ex.getMessage());
+                    }
                 }
             }
         } catch (Exception e) {
@@ -862,5 +944,6 @@ public class Ropa implements Action {
         } finally {
             if (pool != null) try { pool.cleanup(rs, pstmt, conn); } catch (Exception ignored) {}
         }
+        return null;
     }
 }

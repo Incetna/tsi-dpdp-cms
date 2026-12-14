@@ -83,6 +83,14 @@
   function purposes() { return (state.content && state.content.data_processing_purposes) || []; }
   function label(key, fallback) { return (state.content && state.content.buttons && state.content.buttons[key]) || fallback; }
 
+  // A purpose whose legal_basis_type is not consent is shown for information: no switch, nothing recorded, scripts run.
+  function isInfo(p) { return !!p.legal_basis_type && p.legal_basis_type !== 'consent'; }
+  function withInfo(prefs) {
+    var p = {}; for (var k in prefs) p[k] = prefs[k];
+    purposes().forEach(function (x) { if (isInfo(x)) p[x.id] = true; });
+    return p;
+  }
+
   // ---------- stored decision ----------
   function readStored() {
     try {
@@ -109,7 +117,7 @@
       language_selected: state.lang,
       consent_mechanism: mechanism,
       user_agent: navigator.userAgent,
-      data_point_consents: purposes().map(function (p) {
+      data_point_consents: purposes().filter(function (p) { return !isInfo(p); }).map(function (p) {
         return { data_point_id: p.id, consent_granted: !!prefs[p.id], purpose_agreed_to: p.name, timestamp_updated: now };
       })
     };
@@ -120,12 +128,13 @@
 
   // ---------- consent actions ----------
   function save(prefs, mechanism) {
+    prefs = withInfo(prefs);
     state.prefs = prefs;
     lsSet(cfg.storageKey, JSON.stringify({
       preferences: prefs, timestamp: new Date().toISOString(), mechanism: mechanism,
       policyId: state.policy.policy_id, policyVersion: state.policy.version || ''
     }));
-    recordConsent(prefs, mechanism); // fire-and-forget; local decision applies immediately
+    if (purposes().some(function (p) { return !isInfo(p); })) recordConsent(prefs, mechanism); // fire-and-forget; local decision applies immediately
     activateScripts(prefs);
     hideAll();
     state.listeners.forEach(function (fn) { try { fn(prefs); } catch (e) {} });
@@ -234,7 +243,9 @@
     purposes().forEach(function (p) {
       var on = cur[p.id] !== undefined ? cur[p.id] : !!p.is_mandatory_for_service;
       html += '<div class="card"><div class="top"><strong>' + esc(p.name) + '</strong>' +
-        (p.is_mandatory_for_service
+        (isInfo(p)
+          ? '<span class="badge">' + esc((c.widget_labels && c.widget_labels.for_information) || 'FOR INFORMATION') + '</span>'
+          : p.is_mandatory_for_service
           ? '<span class="badge">ALWAYS ON</span>'
           : '<input type="checkbox" id="t-' + esc(p.id) + '" aria-label="' + esc(p.name) + '"' + (on ? ' checked' : '') + '>') +
         '</div><p>' + esc(p.description) + '</p>' + purposeDetails(p) + '</div>';
@@ -271,14 +282,21 @@
       if (c.introduction) h += '<p>' + esc(c.introduction) + '</p>';
       h += '<p>' + esc(c.general_purpose_description || '') + '</p>';
       purposes().forEach(function (p) {
-        h += '<h2>' + esc(p.name) + (p.is_mandatory_for_service ? ' (required)' : '') + '</h2><p>' + esc(p.description) + '</p><ul>';
+        h += '<h2>' + esc(p.name) + (isInfo(p) ? ' (for information)' : p.is_mandatory_for_service ? ' (required)' : '') + '</h2><p>' + esc(p.description) + '</p><ul>';
         if (p.legal_basis) h += '<li><strong>Legal basis:</strong> ' + esc(p.legal_basis) + '</li>';
         if (p.data_categories_involved && p.data_categories_involved.length) h += '<li><strong>Data used:</strong> ' + esc(p.data_categories_involved.join(', ')) + '</li>';
         if (p.recipients_or_third_parties && p.recipients_or_third_parties.length) h += '<li><strong>Shared with:</strong> ' + esc(p.recipients_or_third_parties.join(', ')) + '</li>';
         if (p.retention_policy) h += '<li><strong>Retention:</strong> ' + esc(p.retention_policy) + '</li>';
         h += '</ul>';
       });
+      if (c.data_principal_rights_summary) h += '<h2>Your rights</h2><p>' + esc(c.data_principal_rights_summary) + '</p>';
+      // How to withdraw, how to complain to the Board, and whom to contact (DPDP s.5(1), s.8(9); Rules r.3(c), r.9).
+      if (c.withdrawal_info) h += '<p>' + esc(c.withdrawal_info) + '</p>';
+      var url = c.links && c.links.withdraw_consent_url;
+      if (url && /^https?:\/\//i.test(url)) h += '<p><a href="' + esc(url) + '">' + esc(url) + '</a></p>';
       h += '<p><a href="#" data-dpdp-open>Change or withdraw your consent</a></p>';
+      if (c.board_complaint_info) h += '<p>' + esc(c.board_complaint_info) + '</p>';
+      if (c.grievance_redressal_info) h += '<h2>Contact</h2><p>' + esc(c.grievance_redressal_info) + '</p>';
       el.innerHTML = h;
     }
     if (state.content) draw(); else ready.then(draw);
@@ -303,8 +321,8 @@
       build();
       var stored = readStored();
       var current = stored && String(stored.policyVersion) === String(policy.version || '');
-      if (current) { state.prefs = stored.preferences; activateScripts(state.prefs); }
-      else { renderBar(); root.getElementById('bar').style.display = 'block'; }
+      if (current) { state.prefs = withInfo(stored.preferences); activateScripts(state.prefs); }
+      else { activateScripts(withInfo({})); renderBar(); root.getElementById('bar').style.display = 'block'; }
     }).catch(function (err) {
       // Fail closed: gated scripts stay blocked, site keeps working.
       console.warn('DPDP consent: banner unavailable -', err.message);
