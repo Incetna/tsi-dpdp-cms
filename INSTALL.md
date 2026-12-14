@@ -209,6 +209,40 @@ so review its state before retrying. There is no automatic database rollback.
 After a successful upgrade, check the console, login, and application workflows.
 Container startup alone does not prove application health.
 
+## Upgrading to v0.6.2
+
+v0.6.2 is TSI DPDP CMS v0.6.2 with the Incetna packaging. It adds the database scripts `db/29` to `db/39`,
+which the upgrade helper applies. Read the [v0.6.2 release notes](RELEASE_NOTES.md) and the
+[upgrade checklist](docs/guides/production-deployment-guide.md#upgrading-to-v062-from-v061) first.
+
+1. **Review the changed `db/20_roles.sql`.** v0.6.2 edits this already-applied script: the built-in roles gain
+   `apps:link`, `widget:read` and `widget:write`. For an existing database, `db/31` and `db/33` add the same
+   permissions, so the edit needs no separate run. The helper stops on any changed historical script, so record the
+   review by replacing the installation's copy before upgrading (the file is not run again):
+
+   ```sh
+   cd ~/tsi-dpdp-cms
+   curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/v0.6.2/db/20_roles.sql -o db/20_roles.sql
+   chmod 644 db/20_roles.sql
+   ```
+
+2. **Brand name.** New installations show "Incetna CMS". An existing installation keeps its Compose file, so add the
+   name to `.env` (at most 12 characters):
+
+   ```sh
+   grep -q '^BRAND_NAME=' .env || printf 'BRAND_NAME=Incetna CMS\n' >> .env
+   ```
+
+3. **Upgrade:**
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Incetna/tsi-dpdp-cms/main/upgrade.sh | bash -s -- 0.6.2
+   ```
+
+4. **Afterwards, in the DPO console:** review and activate each App marked not reviewed under Apps (existing Apps keep
+   working meanwhile), and check Settings -> Personas. The next version of each policy must give every purpose a
+   `legal_basis_type` and carry the withdrawal, Data Protection Board and DPO contact texts in every language.
+
 ## Recovery
 
 The helper records the previous application image ID in the backup directory.

@@ -55,7 +55,8 @@ public class RopaDeriver {
             String purposeText = (String) purpose.get("description");
             if (purposeText == null || purposeText.isEmpty()) purposeText = activityName;
 
-            String legalBasis = normalizeLegalBasis((String) purpose.get("legal_basis"));
+            Object basisType = purpose.get(LegalBasis.FIELD);
+            String legalBasis = normalizeLegalBasis(basisType != null ? basisType.toString() : (String) purpose.get("legal_basis"));
 
             JSONArray dataCats = purpose.get("data_categories_involved") instanceof JSONArray
                     ? (JSONArray) purpose.get("data_categories_involved") : new JSONArray();
@@ -100,11 +101,29 @@ public class RopaDeriver {
                         filteredProcessors, filteredCrossBorder, retentionDays, retentionStartEvent);
                 if (lastId != null) snapshotInitialHistory(lastId);
             }
+            if (lastId != null) setBasisDetails(lastId, LegalBasis.clause(purpose), LegalBasis.justification(purpose), ChildRestriction.isRestricted(purpose));
         }
         return lastId;
     }
 
     // --- Upsert helpers ---
+
+    /** The s.7 clause and justification of the purpose (both null for a consent purpose), and whether it is restricted for children. */
+    private static void setBasisDetails(UUID entryId, String clause, String justification, boolean childRestricted) throws SQLException {
+        PoolDB pool = new PoolDB();
+        Connection conn = null; PreparedStatement pstmt = null;
+        try {
+            conn = pool.getConnection();
+            pstmt = conn.prepareStatement("UPDATE ropa_entries SET s7_clause = ?, basis_justification = ?, child_restricted = ? WHERE id = ?");
+            pstmt.setString(1, clause);
+            pstmt.setString(2, justification);
+            pstmt.setBoolean(3, childRestricted);
+            pstmt.setObject(4, entryId);
+            pstmt.executeUpdate();
+        } finally {
+            pool.cleanup(null, pstmt, conn);
+        }
+    }
 
     private static JSONObject findExisting(UUID fiduciaryId, String purposeId) throws SQLException {
         String sql = "SELECT id, version, status, linked_policy_ids FROM ropa_entries " +

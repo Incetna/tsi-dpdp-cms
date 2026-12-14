@@ -66,15 +66,19 @@ services:
       DB_ENCRYPTION_KEY: "${DB_ENCRYPTION_KEY:-local-dev-enc-key-do-not-use-in-production}"
       TSI_LOOKUP_SALT: "${TSI_LOOKUP_SALT:-local-dev-lookup-salt-do-not-use-in-production}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:8080}"
-      # White-labeling (optional): partner/reseller brand shown throughout the UI
-      # instead of the default "TSI DPDP CMS". Max 12 characters - the app refuses
-      # to start if BRAND_NAME exceeds this (matches the default brand's length,
-      # so any compliant value is guaranteed to fit existing layouts).
-      BRAND_NAME: "${BRAND_NAME:-TSI DPDP CMS}"
+      # White-labeling: the brand shown throughout the UI and on reports instead of
+      # "TSI DPDP CMS". The Incetna distribution defaults to "Incetna CMS". Max 12
+      # characters - the app refuses to start if BRAND_NAME exceeds this (matches the
+      # default brand's length, so any compliant value fits existing layouts).
+      BRAND_NAME: "${BRAND_NAME:-Incetna CMS}"
       # v0.6 settings. All optional: a blank value means the built-in default. See production.env for what each does.
       MFA_ENFORCE: "${MFA_ENFORCE:-}"
       TOKEN_TTL_MINUTES: "${TOKEN_TTL_MINUTES:-}"
       TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
+      WIDGET_APP_PER_MINUTE: "${WIDGET_APP_PER_MINUTE:-}"
+      WIDGET_ADDRESS_PER_MINUTE: "${WIDGET_ADDRESS_PER_MINUTE:-}"
+      WIDGET_ADDRESS_NEW_VISITORS_PER_HOUR: "${WIDGET_ADDRESS_NEW_VISITORS_PER_HOUR:-}"
+      WIDGET_DAILY_NEW_VISITORS: "${WIDGET_DAILY_NEW_VISITORS:-}"
       ACCESS_SLA_DAYS: "${ACCESS_SLA_DAYS:-}"
       CORRECTION_SLA_DAYS: "${CORRECTION_SLA_DAYS:-}"
       PURGE_COMPLETION_SLA_DAYS: "${PURGE_COMPLETION_SLA_DAYS:-}"

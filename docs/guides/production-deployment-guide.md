@@ -5,16 +5,16 @@
 
 # Production Deployment Guide
 
-**Document Version:** 1.1
-**Audience:** Whoever is taking a TSI DPDP CMS install from evaluation to production.
+Document version: 1.2
+Audience: whoever takes a TSI DPDP CMS install from evaluation to production.
 
 ---
 
 ## What this guide gets you
 
-The Docker and Binary steps in the main [README](../README.md) get the system running for evaluation. A production instance holds real personal data (names, contact details, consent records and the audit ledger that proves compliance), so this guide walks you through the settings that make it safe to point real users at.
+The Docker and Binary steps in the main [README](../../README.md) get the system running for evaluation. A production instance holds real personal data (names, contact details, consent records and the audit ledger that proves compliance), so this guide walks you through the settings that make it safe to point real users at.
 
-Follow the steps in order, and do the **checkpoint** at the end of each one before you move on. Each checkpoint tells you what you should see. Pick the section that matches how you installed the system:
+Follow the steps in order, and do the checkpoint at the end of each one before you move on. Each checkpoint tells you what you should see. Pick the section that matches how you installed the system:
 
 - [Docker](#docker): the standard install.
 - [Binary](#binary): Jetty running directly on the server.
@@ -25,13 +25,13 @@ It takes about an hour the first time. Afterwards it is a checklist you can reus
 
 You need three things in place first. All of them happen outside this project:
 
-1. **An encrypted disk.** If a disk is ever lost, stolen or sold, encryption is what keeps the data on it unreadable. Turn it on when you create the server:
+1. An encrypted disk. If a disk is ever lost, stolen or sold, encryption is what keeps the data on it unreadable. Turn it on when you create the server:
    - Your own server: enable LUKS (the Linux installer has a checkbox, e.g. "Encrypt the new Ubuntu installation").
    - A cloud server: tick the managed disk encryption option when creating it (AWS EBS encryption, Azure Disk Encryption, GCP CMEK).
 
    This covers the database, the reports and the signing keystore, because they all live on that disk. It is in addition to the database encryption you set up in Step 1.
-2. **HTTPS in front of the application.** In production the console's login cookie is marked secure, so logins only work over `https://`. Put a reverse proxy (for example nginx or Caddy) with a certificate in front of port 8080. For the Incetna distribution, [INSTALL.md](../../INSTALL.md#install-with-automatic-https) provides a Caddy installer and a helper for existing installations.
-3. **A server that only you can reach.** Open only the ports your users need (normally 443). The database port must not be open to the internet; Step 3 makes sure of that.
+2. HTTPS in front of the application. In production the console's login cookie is marked secure, so logins only work over `https://`. Put a reverse proxy (for example nginx or Caddy) with a certificate in front of port 8080. Setting that up is outside this guide. For the Incetna distribution, [INSTALL.md](../../INSTALL.md#install-with-automatic-https) provides a Caddy installer and a helper for existing installations.
+3. A server that only you can reach. Open only the ports your users need (normally 443). The database port must not be open to the internet; Step 3 makes sure of that.
 
 ---
 
@@ -41,10 +41,10 @@ You need three things in place first. All of them happen outside this project:
 
 | | Where PostgreSQL runs | Typical use |
 |---|---|---|
-| **Database in Docker** | In a container started by this project's `docker-compose.yml`, on the same server as the app. | The standard install. |
-| **Database on a different server** | On another machine you manage, or a managed service (AWS RDS, Azure Database, Cloud SQL). | You already have a database server, or want the data off the application server. |
+| Database in Docker | In a container started by this project's `docker-compose.yml`, on the same server as the app. | The standard install. |
+| Database on a different server | On another machine you manage, or a managed service (AWS RDS, Azure Database, Cloud SQL). | You already have a database server, or want the data off the application server. |
 
-Parts of the steps below apply to only one of the two. They are labelled **Database in Docker** or **Database on a different server**: do the one that matches you and skip the other. Anything without a label applies to both.
+Some parts of the steps apply to only one of the two. They are labelled Database in Docker or Database on a different server. Do the one that matches you and skip the other. Anything without a label applies to both.
 
 ### Step 1: Create your `.env` and set real secrets
 
@@ -69,26 +69,26 @@ The shipped `docker-compose.yml` has placeholder passwords (like `secure_dev_pas
    |---|---|
    | `POSTGRES_PASSWD` | A strong password. With a database on a different server, use the password of the database user you create in Step 2. |
    | `JWT_SECRET` | A random value |
-   | `DB_ENCRYPTION_KEY` | A random value. **Never change it later:** data already encrypted with it becomes unreadable. |
+   | `DB_ENCRYPTION_KEY` | A random value. Never change it later: data already encrypted with it becomes unreadable. |
    | `TSI_LOOKUP_SALT` | A random value |
    | `TSI_BOOTSTRAP_TOKEN` | A random value. You use it once, in Step 6. |
    | `TSI_KEYSTORE_PASS` | A strong password (not `changeit`). Used in Step 2. |
    | `TSI_KEYSTORE_PATH` | `/etc/tsi/keystore.p12` |
    | `TSI_KEYSTORE_ALIAS` | `tsi_fiduciary` |
    | `ALLOWED_ORIGINS` | Your public address, e.g. `https://consent.example.com` |
-   | `DB_PORT_MAP` | **Database in Docker only.** `127.0.0.1:5432:5432` (add this line: it keeps the database off the network) |
-   | `DB_HOST` | **Database on a different server only.** Its address, e.g. `10.0.1.20` (add this line) |
+   | `DB_PORT_MAP` | Database in Docker only. `127.0.0.1:5432:5432` (add this line: it keeps the database off the network) |
+   | `DB_HOST` | Database on a different server only. Its address, e.g. `10.0.1.20` (add this line) |
    | `TSI_DPDP_CMS_ENV` | `production` (the example file says `local`) |
 
    `TSI_DPDP_CMS_ENV=production` switches on the production safeguards. The Rights Portal stops accepting the demo `DUMMY_OTP` login, and evidence certificates are signed with your own keystore instead of a throwaway key. It also makes the application insist on an SSL database connection, which is Step 2.
 
-4. **Save a copy of `.env` somewhere safe now** (a password manager or encrypted vault). Without `DB_ENCRYPTION_KEY`, your backups cannot be read.
+4. Save a copy of `.env` somewhere safe now, such as a password manager or an encrypted vault. Without `DB_ENCRYPTION_KEY`, your backups cannot be read.
 
-> **Checkpoint:** run `grep -c "<" .env`. It should print `0`, meaning no `<placeholder>` values are left. Also confirm `TSI_DPDP_CMS_ENV=production` is in the file.
+> Checkpoint: run `grep -c "<" .env`. It should print `0`, meaning no `<placeholder>` values are left. Also confirm `TSI_DPDP_CMS_ENV=production` is in the file.
 
 ### Step 2: Create the keystore and prepare the database
 
-The signing keystore is needed in both cases. After it, follow **only** the part for your database. Files created here stay on the server and are never committed to Git.
+The signing keystore is needed in both cases. After it, follow only the part for your database. Files created here stay on the server and are never committed to Git.
 
 #### 2a. The signing keystore (everyone)
 
@@ -135,13 +135,13 @@ docker run --rm -v "$PWD/certs:/certs" postgres:15-alpine sh -c 'chown 70:70 /ce
 docker run --rm -v "$PWD/keystore:/ks" alpine sh -c 'chown 999:999 /ks/keystore.p12 && chmod 600 /ks/keystore.p12'
 ```
 
-> **Checkpoint:** `ls -ln certs keystore` shows `70` as the owner of the two certs files and `999` as the owner of `keystore.p12`.
+> Checkpoint: `ls -ln certs keystore` shows `70` as the owner of the two certs files and `999` as the owner of `keystore.p12`.
 
 #### 2c. Database on a different server: prepare it and load the schema
 
 Skip 2b: you do not need a database certificate.
 
-**Prepare the database server**
+Prepare the database server
 
 - Postgres 13 or later, with SSL on. The application connects with `sslmode=require` in production and refuses a database without SSL. It encrypts the connection but does not check the certificate's issuer, so a self-signed certificate is fine. A managed service normally has SSL on already.
 - Create the database and a user that owns it (run as a Postgres admin). Use the same names and password as `POSTGRES_USER`, `POSTGRES_DB` and `POSTGRES_PASSWD` in your `.env`:
@@ -161,7 +161,7 @@ Skip 2b: you do not need a database certificate.
 
   Then reload Postgres. On a managed service, do the same with its security group or firewall rule. Keep the server on a private subnet with no public IP, and never open port 5432 to the internet.
 
-**Load the schema (once)**
+Load the schema (once)
 
 The database in Docker loads the `db/` scripts by itself on first start. A separate database does not, so load them from the application server (as the `tsi_admin` user, after the admin step above). Run this from the project folder (replace `<db-host>`):
 
@@ -175,13 +175,13 @@ for f in db/*.sql; do echo "== $f"; $PSQL -f "$f"; done
 
 The scripts create the `pgcrypto` and `uuid-ossp` extensions. If your managed service does not let the database owner create them, ask an admin to run `CREATE EXTENSION pgcrypto; CREATE EXTENSION "uuid-ossp";` first.
 
-> **Checkpoint:** the loop ends without an `ERROR`, and a new `psql` connection as `tsi_admin` prints your key for `SHOW app.enc_key;`. Run the loop only once: if it fails halfway, fix the cause and get help before re-running it on a half-loaded database.
+> Checkpoint: the loop ends without an `ERROR`, and a new `psql` connection as `tsi_admin` prints your key for `SHOW app.enc_key;`. Run the loop only once: if it fails halfway, fix the cause and get help before re-running it on a half-loaded database.
 
 ### Step 3: Create the override file
 
 You do not edit the shipped `docker-compose.yml`. Instead, create a file next to it called `docker-compose.override.yml`. Docker Compose merges it in automatically. Use the file for your database.
 
-**Database in Docker:**
+Database in Docker:
 
 ```yaml
 # docker-compose.override.yml
@@ -200,7 +200,7 @@ services:
       -c ssl_key_file=/certs/server.key
 ```
 
-**Database on a different server:**
+Database on a different server:
 
 ```yaml
 # docker-compose.override.yml
@@ -221,11 +221,11 @@ services:
 
 What each part does:
 
-- **`user: "999:999"`:** the shipped file runs the app as `root` to work around a file-permission issue. If the app were ever compromised, `root` would give an attacker control of the whole container. This runs it as the unprivileged `jetty` user instead (Step 4 fixes the permission issue properly).
-- **The keystore mount:** makes your keystore visible to the app at `/etc/tsi/keystore.p12`, read-only.
-- **The Postgres settings (Database in Docker):** turn SSL on with your certificate.
-- **The database port (Database in Docker):** already limited to this machine by `DB_PORT_MAP` in Step 1.
-- **`POSTGRES_HOST` and `profiles` (Database on a different server):** point the app at your database and stop the bundled one from starting.
+- `user: "999:999"`: the shipped file runs the app as `root` to work around a file-permission issue. If the app were ever compromised, `root` would give an attacker control of the whole container. This runs it as the unprivileged `jetty` user instead (Step 4 fixes the permission issue properly).
+- The keystore mount: makes your keystore visible to the app at `/etc/tsi/keystore.p12`, read-only.
+- The Postgres settings (Database in Docker): turn SSL on with your certificate.
+- The database port (Database in Docker): already limited to this machine by `DB_PORT_MAP` in Step 1.
+- `POSTGRES_HOST` and `profiles` (Database on a different server): point the app at your database and stop the bundled one from starting.
 
 Add the two new folders to `.gitignore` so they are never committed:
 
@@ -233,7 +233,7 @@ Add the two new folders to `.gitignore` so they are never committed:
 printf '/certs/\n/keystore/\n' >> .gitignore
 ```
 
-> **Checkpoint:** `docker compose config > /dev/null && echo OK` prints `OK`. If it prints an error, check the indentation in the override file (use spaces, not tabs).
+> Checkpoint: `docker compose config > /dev/null && echo OK` prints `OK`. If it prints an error, check the indentation in the override file (use spaces, not tabs).
 
 ### Step 4: Fix the reports folder permissions (once)
 
@@ -254,7 +254,7 @@ docker compose up -d
 
 Wait about 30 seconds, then run these checks one by one.
 
-**1. The app runs as the `jetty` user, not root:**
+1. The app runs as the `jetty` user, not root:
 
 ```bash
 docker compose exec jetty_app id
@@ -262,7 +262,7 @@ docker compose exec jetty_app id
 
 > You should see `uid=999(jetty)`, not `uid=0(root)`.
 
-**2. The database has SSL on:**
+2. The database has SSL on:
 
 *Database in Docker:*
 
@@ -280,7 +280,7 @@ psql "host=$DB_HOST user=$POSTGRES_USER dbname=$POSTGRES_DB sslmode=require" -c 
 
 > You should see `on`.
 
-**3. The app started in production mode:**
+3. The app started in production mode:
 
 ```bash
 docker compose logs jetty_app | grep "Service started"
@@ -288,7 +288,7 @@ docker compose logs jetty_app | grep "Service started"
 
 > You should see `... Service started in production environment`. If you see `[WARNING]` about the environment, or `local environment`, check `TSI_DPDP_CMS_ENV` in `.env`.
 
-**4. The database is not reachable from outside:**
+4. The database is not reachable from outside:
 
 *Database in Docker:*
 
@@ -298,39 +298,39 @@ ss -tlnp | grep 5432
 
 > You should see only `127.0.0.1:5432`, never `0.0.0.0:5432`. From another machine, `nc -zv <server-ip> 5432` should fail to connect.
 
-*Database on a different server:* from a machine that is **not** the application server, `nc -zv <db-host> 5432` should fail to connect.
+*Database on a different server:* from a machine that is not the application server, `nc -zv <db-host> 5432` should fail to connect.
 
-**If every request shows an error page**, run `docker compose logs jetty_app | tail -30`. The line `The server does not support SSL` means the database does not have SSL on. *Database in Docker:* Step 3's Postgres settings were not applied, so run `docker compose up -d` again and repeat check 2. *Database on a different server:* turn SSL on there (Step 2c). If the log shows `Connection refused`, `timed out` or `no pg_hba.conf entry`, the firewall, `listen_addresses` or the `pg_hba.conf` line is blocking the application server.
+If every request shows an error page, run `docker compose logs jetty_app | tail -30`. The line `The server does not support SSL` means the database does not have SSL on. *Database in Docker:* Step 3's Postgres settings were not applied, so run `docker compose up -d` again and repeat check 2. *Database on a different server:* turn SSL on there (Step 2c). If the log shows `Connection refused`, `timed out` or `no pg_hba.conf entry`, the firewall, `listen_addresses` or the `pg_hba.conf` line is blocking the application server.
 
 ### Step 6: Create the admin account
 
 This only works once, and only with the token you set in Step 1.
 
 1. Open `https://<your-address>/console/setup/init.html`.
-2. Enter the `TSI_BOOTSTRAP_TOKEN` value as the **Setup Token**, then create your Super-Admin account.
+2. Enter the `TSI_BOOTSTRAP_TOKEN` value as the Setup Token, then create your Super-Admin account.
 3. Sign in to the console.
-4. Go to **Settings** and, for every organisation, set the OTP delivery mode to **Email OTP** or **Mobile OTP** (the code is delivered by your OTP webhook). In production, an organisation still on `DUMMY_OTP` cannot log its principals in. The Rights Portal is an evaluation tool for implementers, not something to give your data principals: they use your own application, which calls the CMS API with opaque principal IDs.
+4. Go to Settings and, for every organisation, set the OTP delivery mode to Email OTP or Mobile OTP (the code is delivered by your OTP webhook). In production, an organisation still on `DUMMY_OTP` cannot log its principals in. The Rights Portal is an evaluation tool for implementers, not something to give your data principals: they use your own application, which calls the CMS API with opaque principal IDs.
 
 You can now remove or change `TSI_BOOTSTRAP_TOKEN`. It is only checked until the first admin exists.
 
-> **Checkpoint:** you can sign in to the console over `https://`.
+> Checkpoint: you can sign in to the console over `https://`.
 
 ### Step 7: Set up backups
 
 Do this on day one, not later. It takes about 20 minutes, and the [Backup and Restore Guide](backup-and-restore-guide.md) walks you through it step by step. In short:
 
 ```bash
-./backup/backup.sh                              # take a backup now
-./backup/restore.sh <the-backup-file>.sql.gz    # prove it can be restored (safe, touches nothing live)
+./scripts/backup.sh                              # take a backup now
+./scripts/restore.sh <the-backup-file>.sql.gz    # prove it can be restored (safe, touches nothing live)
 ```
 
 Then schedule it nightly, store a copy off the server, and keep an encrypted copy of your `.env` and keystore. All three are explained in that guide.
 
-*Database on a different server:* `backup/backup.sh` backs up the database in Docker only. Use the `pg_dump` approach in [Binary Step 6](#step-6-set-up-backups) with `-h <db-host>`, or your provider's managed snapshots plus a `pg_dump` copy.
+*Database on a different server:* `scripts/backup.sh` backs up the database in Docker only. Use the `pg_dump` approach in [Binary Step 6](#step-6-set-up-backups) with `-h <db-host>`, or your provider's managed snapshots plus a `pg_dump` copy.
 
-> **Checkpoint:** the restore check ends with `Verification complete - backup is restorable.`
+> Checkpoint: the restore check ends with `Verification complete - backup is restorable.`
 
-**You are done with the Docker setup.** For upgrades, see [Upgrading to a new release](#upgrading-to-a-new-release) below.
+You are done with the Docker setup. For upgrades, see [Upgrading to a new release](#upgrading-to-a-new-release) below.
 
 ---
 
@@ -338,8 +338,8 @@ Then schedule it nightly, store a copy off the server, and keep an encrypted cop
 
 These steps are the same ones as above, for Jetty running directly on the server. First decide where Postgres runs:
 
-- **Database on this server (localhost):** Postgres is installed on the same machine as Jetty.
-- **Database on a different server:** Postgres is on another machine, or is a managed service (AWS RDS, Azure Database, Cloud SQL).
+- Database on this server (localhost): Postgres is installed on the same machine as Jetty.
+- Database on a different server: Postgres is on another machine, or is a managed service (AWS RDS, Azure Database, Cloud SQL).
 
 Only Step 1 and Step 4 differ. They are labelled for each case.
 
@@ -352,9 +352,9 @@ chmod 600 server/.env
 openssl rand -hex 32     # run once per secret, and copy each result
 ```
 
-Open `server/.env` and set real values for `POSTGRES_PASSWD`, `JWT_SECRET`, `DB_ENCRYPTION_KEY` (never change it later: data already encrypted with it becomes unreadable), `TSI_LOOKUP_SALT`, `TSI_BOOTSTRAP_TOKEN`, `TSI_KEYSTORE_PASS` (not `changeit`) and `ALLOWED_ORIGINS`. Set `TSI_DPDP_CMS_ENV=production`. Set `POSTGRES_HOST`: `jdbc:postgresql://localhost:5432` for a database on this server, or `jdbc:postgresql://<db-host>:5432` for one on a different server. Treat files such as `production.env` the same way: never commit real values. **Save a copy of the file somewhere safe now**, since without `DB_ENCRYPTION_KEY` your backups cannot be read.
+Open `server/.env` and set real values for `POSTGRES_PASSWD`, `JWT_SECRET`, `DB_ENCRYPTION_KEY` (never change it later: data already encrypted with it becomes unreadable), `TSI_LOOKUP_SALT`, `TSI_BOOTSTRAP_TOKEN`, `TSI_KEYSTORE_PASS` (not `changeit`) and `ALLOWED_ORIGINS`. Set `TSI_DPDP_CMS_ENV=production`. Set `POSTGRES_HOST`: `jdbc:postgresql://localhost:5432` for a database on this server, or `jdbc:postgresql://<db-host>:5432` for one on a different server. Treat files such as `production.env` the same way: never commit real values. Save a copy of the file somewhere safe now. Without `DB_ENCRYPTION_KEY`, your backups cannot be read.
 
-> **Checkpoint:** no `<placeholder>` values are left in `server/.env`, and `TSI_DPDP_CMS_ENV=production` is set.
+> Checkpoint: no `<placeholder>` values are left in `server/.env`, and `TSI_DPDP_CMS_ENV=production` is set.
 
 ### Step 2: Create the signing keystore
 
@@ -380,7 +380,7 @@ sudo -u tsicms ./serve.sh
 
 For a long-running service, wrap this in a `systemd` unit with `User=tsicms`, so it keeps running after you log out.
 
-> **Checkpoint:** `ps -o user= -C java` shows `tsicms`.
+> Checkpoint: `ps -o user= -C java` shows `tsicms`.
 
 ### Step 4: Make the database private, and turn on SSL
 
@@ -411,7 +411,7 @@ sudo systemctl restart postgresql
 sudo ufw deny 5432/tcp
 ```
 
-> **Checkpoint:** `psql -c "SHOW ssl;"` prints `on`, and `ss -tlnp | grep 5432` shows only `127.0.0.1`.
+> Checkpoint: `psql -c "SHOW ssl;"` prints `on`, and `ss -tlnp | grep 5432` shows only `127.0.0.1`.
 
 #### Database on a different server
 
@@ -420,17 +420,17 @@ Put the database on a private subnet with no public IP, reachable only from the 
 - Make sure `POSTGRES_HOST` in `server/.env` points to it (Step 1).
 - On the database server, open port 5432 only to the application server, for example `sudo ufw allow from <app-server-ip> to any port 5432 proto tcp`. On a managed service, use its security group or firewall rule. Never open it to the internet.
 
-> **Checkpoint:** from the application server, `psql "host=<db-host> user=<user> dbname=<db> sslmode=require" -c "SHOW ssl;"` prints `on`, and `nc -zv <db-host> 5432` from any other machine fails to connect. A managed Postgres service normally has SSL on already.
+> Checkpoint: from the application server, `psql "host=<db-host> user=<user> dbname=<db> sslmode=require" -c "SHOW ssl;"` prints `on`, and `nc -zv <db-host> 5432` from any other machine fails to connect. A managed Postgres service normally has SSL on already.
 
 ### Step 5: Start, create the admin, and check
 
 Start the application as in Step 3. Check the log for `Service started in production environment`. Then create the admin account and set each organisation's OTP mode, exactly as in Docker Step 6 (open `/console/setup/init.html` with your `TSI_BOOTSTRAP_TOKEN`).
 
-> **Checkpoint:** you can sign in to the console over `https://`.
+> Checkpoint: you can sign in to the console over `https://`.
 
 ### Step 6: Set up backups
 
-The scripts in `backup/` are written for Docker. On a Binary install, use the same ideas with the commands below. Save this as `/opt/tsi-backup/backup.sh`:
+The backup scripts in `scripts/` are written for Docker. On a Binary install, use the same ideas with the commands below. Save this as `/opt/tsi-backup/backup.sh`:
 
 ```bash
 #!/bin/bash
@@ -459,7 +459,7 @@ Schedule it nightly with `crontab -e`:
 0 2 * * * /opt/tsi-backup/backup.sh >> /var/log/tsi-backup.log 2>&1
 ```
 
-> **Checkpoint:** run it once by hand, then actually restore from the result on a spare machine. A backup you have never restored is a guess, not a guarantee.
+> Checkpoint: run it once by hand, then actually restore from the result on a spare machine. A backup you have never restored is a guess, not a guarantee.
 
 ---
 
@@ -467,9 +467,9 @@ Schedule it nightly with `crontab -e`:
 
 The scripts in `db/` run automatically only when the database is first created. When you upgrade an existing install, you apply the new ones yourself, once. The [release notes](../../RELEASE_NOTES.md) say which. They are written to be safe to run again.
 
-**Docker**
+Docker
 
-1. Back up first: `./backup/backup.sh`
+1. Back up first: `./scripts/backup.sh`
 2. Pull the new image and restart:
 
    ```bash
@@ -485,7 +485,48 @@ The scripts in `db/` run automatically only when the database is first created. 
    done
    ```
 
-**Binary:** back up, deploy the new WAR, then run each script with `psql -h <host> -U <user> -d <db> -v ON_ERROR_STOP=1 -f db/<file>.sql` and restart Jetty.
+Binary: back up, deploy the new WAR, then run each script with `psql -h <host> -U <user> -d <db> -v ON_ERROR_STOP=1 -f db/<file>.sql` and restart Jetty.
+
+### Upgrading to v0.6.2 (from v0.6.1)
+
+1. Back up.
+2. Stop the application. Leave the database running.
+3. Apply `db/29` to `db/39`, in order. Each is safe to run again.
+4. Deploy the new version.
+
+On a Docker install, `./scripts/db-migrate.sh 29` does steps 1 to 3 ([scripts](../../scripts/README.md)). By hand:
+
+```bash
+set -a; source .env; set +a
+for f in db/29_personas.sql db/30_retention_dates.sql db/31_app_purposes.sql db/32_ask_again.sql db/33_widget.sql db/34_visitor_transfer.sql db/35_online_visitor.sql db/36_app_activation.sql db/37_widget_integrations.sql db/38_legal_basis_clause.sql db/39_child_restricted.sql; do
+  docker compose exec -T postgres_db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 < "$f"
+done
+```
+
+(Binary: `psql -h <host> -U <user> -d <db> -v ON_ERROR_STOP=1 -f db/<file>.sql` for each.)
+
+If the old version recorded consent after `db/30` ran, run `db/30` again once the new version is up.
+
+Afterwards, each DPO should go through this list.
+
+- Apps. Review each App marked not reviewed under Apps, and activate it. A new App cannot use the CMS until it is activated.
+- Purposes per App. To limit an App to some purposes, the platform administrator first sets the App's type (and web addresses, for a website). The DPO then links it under DPO console -> Apps. Existing Apps are type `other`, unlinked, and work as before.
+- Permissions. `db/31` gives the built-in DPO role `apps:link`. `db/33` gives it `widget:read` and `widget:write`, and gives Operator `widget:read`. Add these yourself to any custom role that needs them.
+- Hosted widget. A website's widget is set up under Apps -> Manage -> Hosted widget. Anonymous visitors are deleted only where a DPO sets a retention period there.
+- Website notice. Before activating a widget, publish the website notice as a policy of the persona `online_visitor`. `db/35` renames the persona `visitor` to `online_visitor`, in policies too. A visitor policy that also names other personas needs a new version that names only `online_visitor`. `db/35` also removes the purpose links of website Apps, so their API keys are no longer limited to some purposes.
+- Personas. Open Settings -> Personas and check the list. It holds the defaults and every persona already used in that organisation's policies, misspelt ones included.
+- Google tags. `db/37` adds one column and changes nothing for an existing widget. For each website that uses Google tags, open Apps -> Manage -> Set up widget -> Google tags. See [Google Tag Manager and Google Consent Mode](system-integration-guide.md#google-tag-manager-and-google-consent-mode). If the website sends a Content Security Policy, the CMS must already be in `script-src` and `connect-src`. The Tag Manager route also needs `googletagmanager.com`, which the site's own Tag Manager snippet already needs.
+- Legitimate uses. `db/38` adds two columns. Nothing changes until a policy is next published. The next version of each policy must give every purpose a `legal_basis_type`. Every `legitimate_use` or `legal_obligation` purpose also needs a `legitimate_use_clause`, from 7(a) to 7(i). Without these, the version cannot be sent for review. Approved versions keep working. Review any purpose labelled "Contractual Necessity": the DPDP Act has no such ground. See the [Implementation Guide](implementation-guide.md).
+- Children (DPDP s.9(3)). `db/39` adds `ropa_entries.child_restricted`, false by default. Nothing changes until a DPO marks a purpose `"child_restricted": true` in a new policy version. To check it ran, this returns one row: `SELECT column_name FROM information_schema.columns WHERE table_name = 'ropa_entries' AND column_name = 'child_restricted';`. Then:
+  - Mark the purposes that track, monitor behaviour or target ads, in every language. Each must rest on consent, or the version cannot be sent for review. Marking a mandatory purpose only warns, but then a child could never use the service.
+  - Once the version is live, the CMS refuses a child's "yes" for a marked purpose, even with a guardian's consent. `record_consent` answers `403`, the wallet refuses too, and the audit log records `CHILD_RESTRICTED_REFUSED`. `validate_consent` answers `consent_granted: false` with `reason: RESTRICTED_FOR_CHILD`, even for a "yes" given earlier. Adults are not affected.
+  - RoPA activities derived before the upgrade show as not restricted until their policy is next published. Then the registry shows "Not for children", and the Restricted for children filter and CSV column fill in.
+  - Tell integrators three things. Handle `RESTRICTED_FOR_CHILD` like any other refusal. Leave marked purposes off a child's consent screen. Declare children (`is_minor: true` or `record_parent_consent`): the CMS only protects children it is told about. See the [Parental Consent Guide](parental-consent-guide.md).
+- Purpose IDs. No migration. `validate_consent` now matches `required_purpose_id` exactly, capitals included, like the rest of the CMS. An App that sends another spelling now gets `consent_granted: false`, and stops processing. Before you deploy, ask App teams to check the IDs they send against the policy.
+- Notices. No migration. The next version of each policy must carry `withdrawal_info`, `links.withdraw_consent_url`, `board_complaint_info` and `grievance_redressal_info` in every language. They say how and where to withdraw consent, how to complain to the Data Protection Board, and how to reach the DPO. Without them, the version cannot be sent for review. Live versions keep working. Agree the withdrawal page with each App team first. It must work, and withdrawing must be as easy as consenting. See the [Implementation Guide](implementation-guide.md).
+- DPO contact. No migration. Replies to grievances and rights requests now carry `dpo_contact`, taken from the policy. Tell App teams to show it. The CMS does not add it to notification texts. Add it yourself under Settings -> Notification Messages, in each grievance and rights request message.
+- Erasure. No migration. An erasure request now also raises purge requests for purposes resting on `7(a)`, data the principal gave of their own accord, for the Apps linked to them. Tell the teams running those Apps to expect them. Data they must keep (still needed, or kept by law) should be reported on the request, not deleted.
+- Overdue retention. Run a compliance check, then open Compliance Enforcement -> Overdue Retention. It lists purposes already past their corrected retention date. No purge is raised for them until the DPO confirms.
 
 ### Upgrading to v0.6
 
@@ -506,18 +547,18 @@ done
 - `db/28` allows only one live version per policy. It stops with a message if a policy already has two ACTIVE versions (archive the older one, then run it again).
 - `db/18` makes the audit trail append-only and numbers the existing rows; on a large audit table allow a few minutes. Take the backup first.
 - Before you deploy, make sure `.env` has real secrets: production now refuses to start on a placeholder, or a `JWT_SECRET` shorter than 32 characters.
-- Optional settings (all described in `production.env`; leave them unset for the defaults): `MFA_ENFORCE`, `TOKEN_TTL_MINUTES`, `TRUSTED_PROXY`, `ACCESS_SLA_DAYS`, `CORRECTION_SLA_DAYS`, `PURGE_COMPLETION_SLA_DAYS`, `POLICY_CACHE_TTL_SECONDS`. If you run behind nginx or another proxy, set `TRUSTED_PROXY` to its address.
+- Optional settings (all described in `production.env`; leave them unset for the defaults): `MFA_ENFORCE`, `TOKEN_TTL_MINUTES`, `TRUSTED_PROXY`, `WIDGET_APP_PER_MINUTE`, `WIDGET_ADDRESS_PER_MINUTE`, `WIDGET_ADDRESS_NEW_VISITORS_PER_HOUR`, `WIDGET_DAILY_NEW_VISITORS`, `ACCESS_SLA_DAYS`, `CORRECTION_SLA_DAYS`, `PURGE_COMPLETION_SLA_DAYS`, `POLICY_CACHE_TTL_SECONDS`. If you run behind nginx or another proxy, set `TRUSTED_PROXY` to its address.
 
-**After upgrading to v0.6, check:**
+After upgrading to v0.6, check:
 
-- **MFA:** every ADMIN, DPO and AUDITOR is asked to enrol an authenticator app at their next login (production). Tell them beforehand, and keep one ADMIN's phone details safe, since a lost authenticator needs another ADMIN to reset it.
-- **Everyone is signed in again**, because sessions use the new format.
-- **Access control:** role and tenant checks are enforced from the start. After a normal week of use, read the `ACCESS_DENIED` events in the audit page to catch any legitimate use that is being refused ([guide](../security/access-control-rollout.md)).
-- **Minors:** consent for a child is accepted before the guardian's verification arrives, but `validate_consent` refuses it until the guardian is verified. Follow up with the **Minor Consent Audit** on the Principals page and the `CONSENT_CAPTURE_WARNING` events until each has a verified guardian log.
-- **Audit chain:** the daily check writes its result to the audit page; the first run should report the chain as intact.
-- **Security controls outside the CMS:** fill in the table in [Key management](../security/KEY_MANAGEMENT.md) (disk encryption, encrypted backups, TLS, restore rehearsal).
+- MFA: every ADMIN, DPO and AUDITOR is asked to enrol an authenticator app at their next login (production). Tell them beforehand, and keep one ADMIN's phone details safe, since a lost authenticator needs another ADMIN to reset it.
+- Everyone must sign in again, because sessions use the new format.
+- Access control: role and tenant checks are enforced from the start. After a normal week of use, read the `ACCESS_DENIED` events in the audit page to catch any legitimate use that is being refused ([guide](../security/access-control-rollout.md)).
+- Minors: consent for a child is accepted before the guardian's verification arrives, but `validate_consent` refuses it until the guardian is verified. Follow up with the Minor Consent Audit on the Principals page and the `CONSENT_CAPTURE_WARNING` events until each has a verified guardian log.
+- Audit chain: the daily check writes its result to the audit page; the first run should report the chain as intact.
+- Security controls outside the CMS: fill in the table in [Key management](../security/KEY_MANAGEMENT.md) (disk encryption, encrypted backups, TLS, restore rehearsal).
 
-**After upgrading, check:**
+After upgrading, check:
 
 - The output of `db/14_policy_version_backfill.sql`. It prints a `NOTICE` for any policy it could not safely renumber, and a final count of consent rows still without a version.
-- Each organisation's OTP mode in **Settings -> Rights Management App**. In production, an organisation still on `DUMMY_OTP` cannot log its principals in until it is switched to Email or Mobile OTP.
+- Each organisation's OTP mode in Settings -> Rights Management App. In production, an organisation still on `DUMMY_OTP` cannot log its principals in until it is switched to Email or Mobile OTP.

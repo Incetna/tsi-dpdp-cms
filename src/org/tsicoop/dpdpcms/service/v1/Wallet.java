@@ -1,6 +1,5 @@
 package org.tsicoop.dpdpcms.service.v1;
 
-import org.tsicoop.dpdpcms.ces.CESUtil;
 import org.tsicoop.dpdpcms.util.Constants;
 import org.tsicoop.dpdpcms.util.PolicyVersion;
 import org.tsicoop.dpdpcms.framework.*;
@@ -140,11 +139,12 @@ public class Wallet implements Action {
         }
 
         if (policyIdForMeta != null) {
-            JSONObject policyContent = new Consent().getPolicy(policyIdForMeta, "", UUID.fromString(ctx.fiduciaryId));
+            JSONObject policyContent = activePolicy(policyIdForMeta, UUID.fromString(ctx.fiduciaryId));
             if (policyContent != null) {
                 res.put("policy_id", policyIdForMeta);
                 res.put("policy_title", extractPolicyTitle(policyContent));
                 res.put("personas", extractPersonas(policyContent));
+                res.put("information_only_purposes", toArray(org.tsicoop.dpdpcms.util.LegalBasis.informationOnly(policyContent)));
             }
         }
         return res;
@@ -161,7 +161,7 @@ public class Wallet implements Action {
             res.put("message", "Missing policy_id.");
             return res;
         }
-        JSONObject policyContent = new Consent().getPolicy(policyId, "", UUID.fromString(ctx.fiduciaryId));
+        JSONObject policyContent = activePolicy(policyId, UUID.fromString(ctx.fiduciaryId));
         if (policyContent == null) {
             res.put("success", false);
             res.put("message", "Policy not found or not active for this fiduciary.");
@@ -173,6 +173,24 @@ public class Wallet implements Action {
         res.put("personas", extractPersonas(policyContent));
         res.put("purposes", extractPurposes(policyContent));
         return res;
+    }
+
+    /** True if the CMS has this principal recorded as a MINOR at this fiduciary. */
+    private static boolean isChild(UUID fiduciaryId, String userId) throws SQLException {
+        PoolDB pool = new PoolDB(); Connection conn = null; PreparedStatement ps = null; ResultSet rs = null;
+        try {
+            conn = pool.getConnection();
+            ps = conn.prepareStatement("SELECT 1 FROM data_principal WHERE fiduciary_id = ? AND user_id = ? AND age_category = 'MINOR'");
+            ps.setObject(1, fiduciaryId); ps.setString(2, userId);
+            rs = ps.executeQuery();
+            return rs.next();
+        } finally { pool.cleanup(rs, ps, conn); }
+    }
+
+    /** The content of the policy's live version, or null if it has none for this fiduciary. */
+    private static JSONObject activePolicy(String policyId, UUID fiduciaryId) throws Exception {
+        String version = PolicyVersion.resolveActive(policyId, fiduciaryId);
+        return version == null ? null : new Consent().getPolicy(policyId, version, fiduciaryId);
     }
 
     /**
@@ -195,6 +213,23 @@ public class Wallet implements Action {
             return res;
         }
 
+        java.util.List<String> noChoice = org.tsicoop.dpdpcms.util.LegalBasis.chosenAmong(org.tsicoop.dpdpcms.util.LegalBasis.informationOnly(policy), dataPointConsents);
+        if (!noChoice.isEmpty()) {
+            res.put("success", false);
+            res.put("message", "These purposes do not rest on consent and take no choice: " + String.join(", ", noChoice) + ".");
+            return res;
+        }
+
+        // DPDP s.9(3): no "yes" from a child for tracking, behavioural monitoring or targeted advertising.
+        java.util.List<String> restricted = org.tsicoop.dpdpcms.util.ChildRestriction.grantedAmong(org.tsicoop.dpdpcms.util.ChildRestriction.restricted(policy), dataPointConsents);
+        if (!restricted.isEmpty() && isChild(fiduciaryUuid, ctx.userId)) {
+            new Audit().logEventAsync(ctx.userId, fiduciaryUuid, Constants.SERVICE_TYPE_APP, null, "CHILD_RESTRICTED_REFUSED",
+                    "policy_id: " + policyId + ", purposes: " + String.join(", ", restricted));
+            res.put("success", false);
+            res.put("message", "These purposes involve tracking, behavioural monitoring or targeted advertising, which may not be done to a child: " + String.join(", ", restricted) + ".");
+            return res;
+        }
+
         java.util.List<String> closedGrants = org.tsicoop.dpdpcms.util.PurposeLifecycleRules.closedGrants(new Consent().getClosedPurposes(fiduciaryUuid), dataPointConsents);
         if (!closedGrants.isEmpty()) {
             res.put("success", false);
@@ -202,12 +237,16 @@ public class Wallet implements Action {
             return res;
         }
 
-        JSONArray revisedConsents = CESUtil.appendConsentExpiry(policy, dataPointConsents, Constants.ACTION_CONSENT_GIVEN);
-        Timestamp timestamp = Timestamp.from(Instant.now());
-        JSONObject dbResult = new Consent().recordConsentToDb(ctx.userId, fiduciaryUuid, policyId, policyVersion,
-                timestamp, "IN", "en", "CONSENT_GIVEN", "WALLET_GRANT",
-                "0.0.0.0", null, revisedConsents, null, null,
-                org.tsicoop.dpdpcms.util.CaptureMechanism.WALLET, null);
+        try {
+            new Consent().recordConsentToDb(ctx.userId, fiduciaryUuid, policyId, policyVersion, policy,
+                    "IN", "en", "CONSENT_GIVEN", "WALLET_GRANT",
+                    "0.0.0.0", null, dataPointConsents, null, null,
+                    org.tsicoop.dpdpcms.util.CaptureMechanism.WALLET, null);
+        } catch (org.tsicoop.dpdpcms.util.ReusedId.Refused e) {
+            res.put("success", false);
+            res.put("message", e.getMessage());
+            return res;
+        }
 
         res.put("success", true);
         res.put("message", "Consent recorded successfully.");
@@ -251,11 +290,25 @@ public class Wallet implements Action {
         return result;
     }
 
+    /** The purposes of the policy; one that does not rest on consent is marked information_only (no choice to make). */
     private JSONArray extractPurposes(JSONObject policyContent) {
+        JSONArray out = new JSONArray();
         JSONObject lc = resolveLangBlock(policyContent);
-        if (lc == null) return new JSONArray();
-        Object purposes = lc.get("data_processing_purposes");
-        return purposes instanceof JSONArray ? (JSONArray) purposes : new JSONArray();
+        if (lc == null || !(lc.get("data_processing_purposes") instanceof JSONArray)) return out;
+        for (Object o : (JSONArray) lc.get("data_processing_purposes")) {
+            if (!(o instanceof JSONObject)) continue;
+            JSONObject purpose = new JSONObject();
+            purpose.putAll((JSONObject) o); // a copy: the policy may be shared through the cache
+            purpose.put("information_only", !org.tsicoop.dpdpcms.util.LegalBasis.isConsent(purpose));
+            out.add(purpose);
+        }
+        return out;
+    }
+
+    private static JSONArray toArray(java.util.Collection<String> values) {
+        JSONArray a = new JSONArray();
+        a.addAll(values);
+        return a;
     }
 
     private String getFiduciaryName(String fiduciaryIdStr) throws SQLException {
@@ -283,12 +336,13 @@ public class Wallet implements Action {
         ResultSet rs = null;
         PoolDB pool = new PoolDB();
 
-        String selectSql = "SELECT id, policy_id, policy_version, data_point_consents FROM consent_records " +
+        String selectSql = "SELECT id, policy_id, policy_version, data_point_consents, created_at FROM consent_records " +
                 "WHERE user_id = ? AND fiduciary_id::text = ? AND is_active_consent = TRUE LIMIT 1";
 
         try {
             conn = pool.getConnection();
             conn.setAutoCommit(false);
+            org.tsicoop.dpdpcms.util.PrincipalLock.acquire(conn, UUID.fromString(ctx.fiduciaryId), ctx.userId);
 
             pstmt = conn.prepareStatement(selectSql);
             pstmt.setString(1, ctx.userId);
@@ -302,13 +356,21 @@ public class Wallet implements Action {
             String pVer = rs.getString("policy_version");
             JSONArray consents = (JSONArray) new JSONParser().parse(rs.getString("data_point_consents"));
 
+            JSONObject revokeFrom = Consent.policyContent(conn, pId, pVer, UUID.fromString(ctx.fiduciaryId));
+            if (revokeFrom != null && org.tsicoop.dpdpcms.util.LegalBasis.informationOnly(revokeFrom).contains(purposeId)) {
+                conn.rollback();
+                JSONObject refused = new JSONObject();
+                refused.put("success", false);
+                refused.put("message", "This purpose does not rest on consent, so there is no choice to revoke.");
+                return refused;
+            }
+
             for (Object obj : consents) {
                 JSONObject item = (JSONObject) obj;
-                if (purposeId.equals(item.get("data_point_id"))) {
-                    item.put("consent_granted", false);
-                    item.put("timestamp_updated", Instant.now().toString());
-                }
+                if (purposeId.equals(item.get("data_point_id"))) item.put("timestamp_updated", Instant.now().toString());
             }
+            consents = Consent.deny(consents, rs.getTimestamp("created_at").toInstant(), java.util.Set.of(purposeId),
+                    Consent.policyContent(conn, pId, pVer, UUID.fromString(ctx.fiduciaryId)), Constants.ACTION_CONSENT_WITHDRAWN);
 
             String dSql = "UPDATE consent_records SET is_active_consent = FALSE, last_updated_at = NOW() WHERE id = ?";
             try (PreparedStatement dStmt = conn.prepareStatement(dSql)) {
@@ -321,7 +383,7 @@ public class Wallet implements Action {
             // history tab does an exact string match on this value to decide whether to show
             // WITHDRAWN/PARTIALLY WITHDRAWN; a wallet-specific label like "WALLET_REVOKE" was
             // silently falling through to "ACTIVE" instead.
-            String iSql = "INSERT INTO consent_records (id, user_id, fiduciary_id, policy_id, policy_version, timestamp, jurisdiction, consent_status_general, consent_mechanism, data_point_consents, is_active_consent, created_at, language_selected, ip_address, capture_mechanism, supersedes_record_id) VALUES (uuid_generate_v4(), ?, ?, ?, ?, NOW(), 'IN', '" + Constants.ACTION_CONSENT_WITHDRAWN + "', '" + Constants.ACTION_CONSENT_WITHDRAWN + "', ?::jsonb, TRUE, NOW(), 'en', '0.0.0.0', 'WALLET', ?)";
+            String iSql = "INSERT INTO consent_records (id, user_id, fiduciary_id, policy_id, policy_version, timestamp, jurisdiction, consent_status_general, consent_mechanism, data_point_consents, is_active_consent, created_at, language_selected, ip_address, capture_mechanism, supersedes_record_id) VALUES (uuid_generate_v4(), ?, ?, ?, ?, clock_timestamp(), 'IN', '" + Constants.ACTION_CONSENT_WITHDRAWN + "', '" + Constants.ACTION_CONSENT_WITHDRAWN + "', ?::jsonb, TRUE, clock_timestamp(), 'en', '0.0.0.0', 'WALLET', ?)";
             try (PreparedStatement iStmt = conn.prepareStatement(iSql)) {
                 iStmt.setString(1, ctx.userId);
                 try { iStmt.setObject(2, UUID.fromString(ctx.fiduciaryId)); } catch (Exception ex) { iStmt.setString(2, ctx.fiduciaryId); }
@@ -350,11 +412,12 @@ public class Wallet implements Action {
         PreparedStatement pstmt = null;
         ResultSet rs = null;
         PoolDB pool = new PoolDB();
-        String sSql = "SELECT id, policy_id, policy_version, data_point_consents FROM consent_records WHERE user_id = ? AND fiduciary_id::text = ? AND is_active_consent = TRUE LIMIT 1";
+        String sSql = "SELECT id, policy_id, policy_version, data_point_consents, created_at FROM consent_records WHERE user_id = ? AND fiduciary_id::text = ? AND is_active_consent = TRUE LIMIT 1";
 
         try {
             conn = pool.getConnection();
             conn.setAutoCommit(false);
+            org.tsicoop.dpdpcms.util.PrincipalLock.acquire(conn, UUID.fromString(ctx.fiduciaryId), ctx.userId);
             pstmt = conn.prepareStatement(sSql);
             pstmt.setString(1, ctx.userId);
             pstmt.setString(2, ctx.fiduciaryId);
@@ -366,11 +429,9 @@ public class Wallet implements Action {
                 String pVer = rs.getString("policy_version");
                 JSONArray consents = (JSONArray) new JSONParser().parse(rs.getString("data_point_consents"));
 
-                for (Object obj : consents) {
-                    JSONObject item = (JSONObject) obj;
-                    item.put("consent_granted", false);
-                    item.put("timestamp_updated", Instant.now().toString());
-                }
+                for (Object obj : consents) ((JSONObject) obj).put("timestamp_updated", Instant.now().toString());
+                consents = Consent.deny(consents, rs.getTimestamp("created_at").toInstant(), null,
+                        Consent.policyContent(conn, pId, pVer, UUID.fromString(ctx.fiduciaryId)), Constants.ACTION_ERASURE_REQUEST);
 
                 String dSql = "UPDATE consent_records SET is_active_consent = FALSE, last_updated_at = NOW() WHERE id = ?";
                 try (PreparedStatement dStmt = conn.prepareStatement(dSql)) {
@@ -378,7 +439,7 @@ public class Wallet implements Action {
                     dStmt.executeUpdate();
                 }
 
-                String iSql = "INSERT INTO consent_records (id, user_id, fiduciary_id, policy_id, policy_version, timestamp, jurisdiction, consent_status_general, consent_mechanism, data_point_consents, is_active_consent, created_at, language_selected, ip_address, capture_mechanism, supersedes_record_id) VALUES (uuid_generate_v4(), ?, ?, ?, ?, NOW(), 'IN', 'ERASURE_REQUEST', 'ERASURE_REQUEST', ?::jsonb, FALSE, NOW(), 'en', '0.0.0.0', 'WALLET', ?)";
+                String iSql = "INSERT INTO consent_records (id, user_id, fiduciary_id, policy_id, policy_version, timestamp, jurisdiction, consent_status_general, consent_mechanism, data_point_consents, is_active_consent, created_at, language_selected, ip_address, capture_mechanism, supersedes_record_id) VALUES (uuid_generate_v4(), ?, ?, ?, ?, clock_timestamp(), 'IN', 'ERASURE_REQUEST', 'ERASURE_REQUEST', ?::jsonb, FALSE, clock_timestamp(), 'en', '0.0.0.0', 'WALLET', ?)";
                 try (PreparedStatement iStmt = conn.prepareStatement(iSql)) {
                     iStmt.setString(1, ctx.userId);
                     try { iStmt.setObject(2, UUID.fromString(ctx.fiduciaryId)); } catch (Exception ex) { iStmt.setString(2, ctx.fiduciaryId); }

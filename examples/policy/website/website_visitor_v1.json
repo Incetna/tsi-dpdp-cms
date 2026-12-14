@@ -1,15 +1,16 @@
 {
   "en": {
     "language": "en",
-    "title": "Example Co. Website - Privacy & Cookie Notice",
-    "introduction": "This notice explains what personal data we collect when you visit www.example.com, why we use it, who we share it with and how long we keep it, in line with the Digital Personal Data Protection Act (DPDP), 2023. Only essential processing is on by default; everything else needs your consent, which you can change or withdraw at any time using 'Cookie settings' in the page footer.",
+    "title": "Sunrise Books Website - Privacy & Cookie Notice",
+    "introduction": "This notice explains what personal data we collect when you visit www.sunrise-books.test, why we use it, who we share it with and how long we keep it, in line with the Digital Personal Data Protection Act (DPDP), 2023. Only essential processing is on by default; everything else needs your consent, which you can change or withdraw at any time using 'Cookie settings' in the page footer.",
     "general_purpose_description": "We use data to keep this website secure and working, answer your enquiries, send newsletters you ask for, understand how the site is used, and measure our advertising.",
     "data_processing_purposes": [
       {
         "id": "purpose_site_essential",
         "name": "Essential Website Operation & Security",
         "description": "Strictly necessary cookies and server logs that keep the site working and secure: load balancing, session handling, fraud and bot protection, and remembering your cookie choices. The site cannot work safely without these.",
-        "legal_basis": "Legitimate Use - Website Security & Operation (DPDP Act, Section 7)",
+        "legal_basis": "Consent (DPDP Act, s.6)",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "ip_address",
           "device_info",
@@ -30,6 +31,7 @@
         "name": "Responding to Your Enquiries",
         "description": "When you submit the contact or support form we use your details to reply to you and to track your request until it is resolved.",
         "legal_basis": "Consent (DPDP Act, Section 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "full_name",
           "email_address",
@@ -51,6 +53,7 @@
         "name": "Newsletter & Product Updates",
         "description": "To send you the newsletter and product announcements you subscribed to. Every email contains an unsubscribe link.",
         "legal_basis": "Consent (DPDP Act, Section 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "full_name",
           "email_address"
@@ -70,6 +73,7 @@
         "name": "Website Analytics",
         "description": "Analytics cookies that tell us which pages are visited and how the site performs, so we can improve it. IP addresses are truncated before storage.",
         "legal_basis": "Consent (DPDP Act, Section 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "cookie_identifiers",
           "pages_visited",
@@ -91,6 +95,8 @@
         "name": "Advertising & Marketing Measurement",
         "description": "Advertising cookies and pixels that measure how our ads perform and show you relevant ads on other platforms.",
         "legal_basis": "Consent (DPDP Act, Section 6(1)(a))",
+        "legal_basis_type": "consent",
+        "child_restricted": true,
         "data_categories_involved": [
           "cookie_identifiers",
           "ad_interaction",
@@ -156,7 +162,7 @@
       }
     ],
     "data_subject_categories": [
-      "website_visitor"
+      "online_visitor"
     ],
     "security_measures": "TLS 1.3 in transit, AES-256 encryption at rest for CRM and mailing-list data, role-based access, WAF and bot protection, IP truncation for analytics, and non-essential tags blocked until consent is recorded.",
     "processors": [
@@ -225,7 +231,20 @@
       }
     ],
     "data_principal_rights_summary": "Under the DPDP Act 2023 you can access your data, have it corrected or erased, withdraw consent at any time, nominate someone to exercise your rights, and complain to us or to the Data Protection Board. Withdrawing consent is as easy as giving it: use 'Cookie settings' in the footer.",
-    "grievance_redressal_info": "Contact our Data Protection Officer: Email: dpo@example.com | Phone: +91 80 1234 5678 | Address: 100 Example Street, Bengaluru, Karnataka. We respond within the period prescribed by law.",
+    "grievance_redressal_info": "Contact our Data Protection Officer: Email: dpo@sunrise-books.test | Phone: +91 80 1234 5678 | Address: 100 Example Street, Bengaluru, Karnataka. We respond within the period prescribed by law.",
+    "widget_labels": {
+      "close": "Close",
+      "details": "Details",
+      "legal_basis": "Legal basis",
+      "data_used": "Data used",
+      "shared_with": "Shared with",
+      "retention": "Retention",
+      "always_on": "Always on",
+      "for_information": "For your information",
+      "privacy_link": "Privacy notice",
+      "language": "Language",
+      "save_pending": "Your choice is being saved."
+    },
     "buttons": {
       "accept_all": "Accept all",
       "reject_all_non_essential": "Essential only",
@@ -234,23 +253,27 @@
     },
     "links": {
       "full_privacy_policy_text": "Full Privacy Policy",
-      "full_privacy_policy_url": "https://www.example.com/privacy",
+      "full_privacy_policy_url": "https://www.sunrise-books.test/privacy",
       "terms_of_service_text": "Terms of Use",
-      "terms_of_service_url": "https://www.example.com/terms"
+      "terms_of_service_url": "https://www.sunrise-books.test/terms",
+      "withdraw_consent_url": "https://www.sunrise-books.test/privacy/consents"
     },
-    "important_note": "Advertising and analytics data may be processed in the United States under Standard Contractual Clauses. You can decline both without losing access to the website."
+    "important_note": "Advertising and analytics data may be processed in the United States under Standard Contractual Clauses. You can decline both without losing access to the website.",
+    "withdrawal_info": "You can withdraw your consent at any time, as easily as you gave it: use the link given here, or write to the contact given for grievances. Withdrawing does not affect processing done before it.",
+    "board_complaint_info": "If you are not satisfied with how we resolve your grievance, you may complain to the Data Protection Board of India, in the manner the Board publishes."
   },
   "hi": {
     "language": "hi",
-    "title": "Example Co. वेबसाइट - गोपनीयता एवं कुकी सूचना",
-    "introduction": "यह सूचना बताती है कि जब आप www.example.com पर आते हैं तो हम कौन-सा व्यक्तिगत डेटा एकत्र करते हैं, क्यों उपयोग करते हैं, किसके साथ साझा करते हैं और कितने समय तक रखते हैं, डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम (DPDP), 2023 के अनुसार। डिफ़ॉल्ट रूप से केवल आवश्यक प्रसंस्करण चालू रहता है; बाकी सब के लिए आपकी सहमति चाहिए, जिसे आप पेज के फ़ुटर में 'कुकी सेटिंग्स' से कभी भी बदल या वापस ले सकते हैं।",
+    "title": "Sunrise Books वेबसाइट - गोपनीयता एवं कुकी सूचना",
+    "introduction": "यह सूचना बताती है कि जब आप www.sunrise-books.test पर आते हैं तो हम कौन-सा व्यक्तिगत डेटा एकत्र करते हैं, क्यों उपयोग करते हैं, किसके साथ साझा करते हैं और कितने समय तक रखते हैं, डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम (DPDP), 2023 के अनुसार। डिफ़ॉल्ट रूप से केवल आवश्यक प्रसंस्करण चालू रहता है; बाकी सब के लिए आपकी सहमति चाहिए, जिसे आप पेज के फ़ुटर में 'कुकी सेटिंग्स' से कभी भी बदल या वापस ले सकते हैं।",
     "general_purpose_description": "हम डेटा का उपयोग वेबसाइट को सुरक्षित और चालू रखने, आपके प्रश्नों का उत्तर देने, आपके अनुरोध पर न्यूज़लेटर भेजने, साइट के उपयोग को समझने और अपने विज्ञापनों को मापने के लिए करते हैं।",
     "data_processing_purposes": [
       {
         "id": "purpose_site_essential",
         "name": "आवश्यक वेबसाइट संचालन और सुरक्षा",
         "description": "वे अनिवार्य कुकीज़ और सर्वर लॉग जो साइट को चालू और सुरक्षित रखते हैं: लोड बैलेंसिंग, सेशन प्रबंधन, धोखाधड़ी व बॉट सुरक्षा, और आपके कुकी विकल्प याद रखना। इनके बिना साइट सुरक्षित रूप से नहीं चल सकती।",
-        "legal_basis": "वैध उपयोग - वेबसाइट सुरक्षा व संचालन (DPDP अधिनियम, धारा 7)",
+        "legal_basis": "सहमति (डीपीडीपी अधिनियम, धारा 6)",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "IP पता",
           "डिवाइस और ब्राउज़र जानकारी",
@@ -271,6 +294,7 @@
         "name": "आपके प्रश्नों का उत्तर देना",
         "description": "जब आप संपर्क या सहायता फ़ॉर्म जमा करते हैं, हम आपके विवरण का उपयोग आपको उत्तर देने और अनुरोध के समाधान तक उसे ट्रैक करने के लिए करते हैं।",
         "legal_basis": "सहमति (DPDP अधिनियम, धारा 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "पूरा नाम",
           "ईमेल पता",
@@ -292,6 +316,7 @@
         "name": "न्यूज़लेटर और उत्पाद अपडेट",
         "description": "आपके द्वारा सदस्यता लिए गए न्यूज़लेटर और उत्पाद घोषणाएँ भेजने के लिए। हर ईमेल में सदस्यता समाप्त करने का लिंक होता है।",
         "legal_basis": "सहमति (DPDP अधिनियम, धारा 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "पूरा नाम",
           "ईमेल पता"
@@ -311,6 +336,7 @@
         "name": "वेबसाइट एनालिटिक्स",
         "description": "एनालिटिक्स कुकीज़ जो बताती हैं कि कौन-से पेज देखे जाते हैं और साइट कैसा प्रदर्शन करती है, ताकि हम उसे बेहतर बना सकें। IP पते संग्रह से पहले छोटे कर दिए जाते हैं।",
         "legal_basis": "सहमति (DPDP अधिनियम, धारा 6(1)(a))",
+        "legal_basis_type": "consent",
         "data_categories_involved": [
           "कुकी पहचानकर्ता",
           "देखे गए पेज",
@@ -332,6 +358,8 @@
         "name": "विज्ञापन और मार्केटिंग मापन",
         "description": "विज्ञापन कुकीज़ और पिक्सेल जो हमारे विज्ञापनों का प्रदर्शन मापते हैं और अन्य प्लेटफ़ॉर्म पर प्रासंगिक विज्ञापन दिखाते हैं।",
         "legal_basis": "सहमति (DPDP अधिनियम, धारा 6(1)(a))",
+        "legal_basis_type": "consent",
+        "child_restricted": true,
         "data_categories_involved": [
           "कुकी पहचानकर्ता",
           "विज्ञापन सहभागिता",
@@ -397,7 +425,7 @@
       }
     ],
     "data_subject_categories": [
-      "website_visitor"
+      "online_visitor"
     ],
     "security_measures": "ट्रांज़िट में TLS 1.3, CRM और मेलिंग-सूची डेटा के लिए AES-256 एन्क्रिप्शन, भूमिका-आधारित पहुँच, WAF व बॉट सुरक्षा, एनालिटिक्स हेतु IP ट्रंकेशन, और सहमति दर्ज होने तक गैर-आवश्यक टैग अवरुद्ध।",
     "processors": [
@@ -466,7 +494,20 @@
       }
     ],
     "data_principal_rights_summary": "DPDP अधिनियम 2023 के तहत आप अपने डेटा तक पहुँचने, उसे सुधारने या मिटाने, किसी भी समय सहमति वापस लेने, किसी को नामित करने और हमें या डेटा संरक्षण बोर्ड को शिकायत करने का अधिकार रखते हैं। सहमति वापस लेना उतना ही आसान है जितना देना: फ़ुटर में 'कुकी सेटिंग्स' का उपयोग करें।",
-    "grievance_redressal_info": "हमारे डेटा संरक्षण अधिकारी से संपर्क करें: ईमेल: dpo@example.com | फ़ोन: +91 80 1234 5678 | पता: 100 एग्ज़ाम्पल स्ट्रीट, बेंगलुरु, कर्नाटक।",
+    "grievance_redressal_info": "हमारे डेटा संरक्षण अधिकारी से संपर्क करें: ईमेल: dpo@sunrise-books.test | फ़ोन: +91 80 1234 5678 | पता: 100 एग्ज़ाम्पल स्ट्रीट, बेंगलुरु, कर्नाटक।",
+    "widget_labels": {
+      "close": "बंद करें",
+      "details": "विवरण",
+      "legal_basis": "कानूनी आधार",
+      "data_used": "उपयोग किया गया डेटा",
+      "shared_with": "किसके साथ साझा",
+      "retention": "प्रतिधारण अवधि",
+      "always_on": "हमेशा चालू",
+      "for_information": "आपकी जानकारी के लिए",
+      "privacy_link": "गोपनीयता सूचना",
+      "language": "भाषा",
+      "save_pending": "आपकी पसंद सहेजी जा रही है।"
+    },
     "buttons": {
       "accept_all": "सभी स्वीकार करें",
       "reject_all_non_essential": "केवल आवश्यक",
@@ -475,10 +516,13 @@
     },
     "links": {
       "full_privacy_policy_text": "पूर्ण गोपनीयता नीति",
-      "full_privacy_policy_url": "https://www.example.com/privacy",
+      "full_privacy_policy_url": "https://www.sunrise-books.test/privacy",
       "terms_of_service_text": "उपयोग की शर्तें",
-      "terms_of_service_url": "https://www.example.com/terms"
+      "terms_of_service_url": "https://www.sunrise-books.test/terms",
+      "withdraw_consent_url": "https://www.sunrise-books.test/privacy/consents"
     },
-    "important_note": "विज्ञापन और एनालिटिक्स डेटा मानक संविदात्मक खंडों (SCC) के अंतर्गत संयुक्त राज्य अमेरिका में संसाधित हो सकता है। आप दोनों को अस्वीकार करके भी वेबसाइट का उपयोग जारी रख सकते हैं।"
+    "important_note": "विज्ञापन और एनालिटिक्स डेटा मानक संविदात्मक खंडों (SCC) के अंतर्गत संयुक्त राज्य अमेरिका में संसाधित हो सकता है। आप दोनों को अस्वीकार करके भी वेबसाइट का उपयोग जारी रख सकते हैं।",
+    "withdrawal_info": "आप किसी भी समय अपनी सहमति उतनी ही आसानी से वापस ले सकते हैं जितनी आसानी से आपने दी थी: यहाँ दिए गए लिंक का उपयोग करें, या शिकायतों के लिए दिए गए संपर्क पर लिखें। सहमति वापस लेने से उससे पहले की गई प्रोसेसिंग पर कोई प्रभाव नहीं पड़ता।",
+    "board_complaint_info": "यदि आप हमारे द्वारा आपकी शिकायत के समाधान से संतुष्ट नहीं हैं, तो आप भारतीय डेटा संरक्षण बोर्ड द्वारा प्रकाशित तरीके से बोर्ड के पास शिकायत कर सकते हैं।"
   }
 }

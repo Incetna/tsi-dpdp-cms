@@ -184,6 +184,7 @@
             <div class="nav-divider" role="separator"></div>
             <a href="policies.html" class="nav-link">Policies</a>
             <a href="ropa.html" class="nav-link">ROPA</a>
+            <a href="apps.html" class="nav-link">Apps</a>
             <div class="nav-divider" role="separator"></div>
             <a href="principals.html" class="nav-link active">Principals</a>
             <a href="compliance.html" class="nav-link">Compliance</a>
@@ -267,14 +268,13 @@
                 <tr class="table-header">
                     <th class="px-4 py-3 text-sm">Principal ID</th>
                     <th class="px-4 py-3 text-sm">Last Consent Mechanism</th>
-                    <th class="px-4 py-3 text-sm">Age Category</th>
-                    <th class="px-4 py-3 text-sm">Verification</th>
+                    <th class="px-4 py-3 text-sm">Guardian Verification</th>
                     <th class="px-4 py-3 text-sm">Onboarded</th>
                     <th class="px-4 py-3 text-sm">Actions</th>
                 </tr>
                 </thead>
                 <tbody id="recent-principals-body" class="bg-white divide-y divide-gray-200">
-                <tr><td colspan="6" class="p-4 text-center text-gray-500">Loading recent principals...</td></tr>
+                <tr><td colspan="5" class="p-4 text-center text-gray-500">Loading recent principals...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -362,7 +362,7 @@
     const API_URL_CONSENT = '/api/v1/consent';
     const AUTH_TOKEN = localStorage.getItem('authToken');
     if (localStorage.getItem('role') === 'OPERATOR') {
-        document.querySelectorAll('a[href="policies.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
+        document.querySelectorAll('a[href="policies.html"], a[href="apps.html"], a[href="settings.html"], a[href="team.html"]').forEach(el => el.remove());
     }
     const USER_NAME = localStorage.getItem('username');
     document.getElementById('username').textContent = USER_NAME || 'DPO User';
@@ -432,8 +432,7 @@
         row.innerHTML = `
             <td class="px-4 py-3 text-sm font-mono text-gray-700">${esc(principal.user_id)}</td>
             <td class="px-4 py-3 text-sm text-gray-600">${esc(principal.last_consent_mechanism || 'N/A')}</td>
-            <td class="px-4 py-3 text-sm text-gray-600">${esc(principal.age_category || 'N/A')}</td>
-            <td class="px-4 py-3 text-sm text-gray-600">${esc(principal.verification_status || 'N/A')}</td>
+            <td class="px-4 py-3 text-sm text-gray-600">${esc(principal.age_category === 'MINOR' ? (principal.verification_status || 'N/A') : 'N/A')}</td>
             <td class="px-4 py-3 text-sm text-gray-600">${esc(new Date(principal.created_at).toLocaleDateString())}</td>
             <td class="px-4 py-3 text-sm">
                 <button class="view-recent-principal-btn text-indigo-600 hover:text-indigo-900 font-bold text-sm">View</button>
@@ -506,10 +505,10 @@
             if (Array.isArray(principals) && principals.length > 0) {
                 principals.forEach(p => recentPrincipalsBody.appendChild(createRecentPrincipalRow(p)));
             } else {
-                recentPrincipalsBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-gray-500">No principals onboarded yet.</td></tr>`;
+                recentPrincipalsBody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500">No principals onboarded yet.</td></tr>`;
             }
         } catch (error) {
-            recentPrincipalsBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-red-600">Error loading recent principals.</td></tr>`;
+            recentPrincipalsBody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-600">Error loading recent principals.</td></tr>`;
         }
     }
 
@@ -716,5 +715,6 @@
     window.loadMinorAudit = loadMinorAudit;
     window.toggleMenu = toggleMenu;
 </script>
+<script src="auditor.js"></script>
 </body>
 </html>

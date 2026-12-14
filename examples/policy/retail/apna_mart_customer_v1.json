@@ -9,7 +9,8 @@
         "id": "purpose_account_loyalty",
         "name": "Account & Loyalty Management",
         "description": "To manage your Apna Rewards account, track points, and provide member-exclusive discounts. This is essential for participating in our rewards program.",
-        "legal_basis": "Contractual Necessity (DPDP Act, Section 7(b))",
+        "legal_basis": "Consent (DPDP Act, s.6)",
+        "legal_basis_type": "consent",
         "data_categories_involved": ["full_name", "mobile_number", "email_address", "date_of_birth"],
         "recipients_or_third_parties": ["MoEngage"],
         "retention_policy": "Duration of active membership plus 3 years.",
@@ -23,7 +24,10 @@
         "id": "purpose_order_fulfillment",
         "name": "Order Fulfillment & Delivery",
         "description": "To process your purchases, manage payments, and deliver products to your doorstep.",
-        "legal_basis": "Contractual Necessity",
+        "legal_basis": "Legitimate use: details given for this purchase (DPDP Act, s.7(a))",
+        "legal_basis_type": "legitimate_use",
+        "legitimate_use_clause": "7(a)",
+        "legitimate_use_justification": "The customer gives their details to complete this purchase and delivery, and has not objected.",
         "data_categories_involved": ["delivery_address", "payment_details", "purchase_history"],
         "recipients_or_third_parties": ["Delhivery", "Razorpay"],
         "retention_policy": "Statutory retention of 7 years for tax and financial audit purposes.",
@@ -38,6 +42,8 @@
         "name": "Personalized Recommendations",
         "description": "Analyzing your purchase patterns to suggest relevant products and send personalized festive offers.",
         "legal_basis": "Consent (DPDP Act, Section 6(1)(a))",
+        "legal_basis_type": "consent",
+        "child_restricted": true,
         "data_categories_involved": ["shopping_preferences", "browsing_history"],
         "recipients_or_third_parties": ["MoEngage", "GoogleAnalytics"],
         "retention_policy": "Until consent is withdrawn or 2 years of inactivity.",
@@ -82,9 +88,12 @@
       "full_privacy_policy_text": "Detailed Privacy Policy",
       "full_privacy_policy_url": "https://apnamart.in/privacy",
       "terms_of_service_text": "Terms & Conditions",
-      "terms_of_service_url": "https://apnamart.in/terms"
+      "terms_of_service_url": "https://apnamart.in/terms",
+      "withdraw_consent_url": "https://apnamart.in/privacy/consents"
     },
-    "important_note": "Order and transaction data are retained for 7 years to comply with Indian tax laws."
+    "important_note": "Order and transaction data are retained for 7 years to comply with Indian tax laws.",
+    "withdrawal_info": "You can withdraw your consent at any time, as easily as you gave it: use the link given here, or write to the contact given for grievances. Withdrawing does not affect processing done before it.",
+    "board_complaint_info": "If you are not satisfied with how we resolve your grievance, you may complain to the Data Protection Board of India, in the manner the Board publishes."
   },
   "hi": {
     "language": "hi",
@@ -96,7 +105,8 @@
         "id": "purpose_account_loyalty",
         "name": "खाता और लॉयल्टी प्रबंधन",
         "description": "आपके अपना रिवॉर्ड्स खाते का प्रबंधन करने और पॉइंट ट्रैक करने के लिए। यह हमारे रिवॉर्ड्स प्रोग्राम में भाग लेने के लिए अनिवार्य है।",
-        "legal_basis": "अनुबंधात्मक आवश्यकता",
+        "legal_basis": "सहमति (डीपीडीपी अधिनियम, धारा 6)",
+        "legal_basis_type": "consent",
         "data_categories_involved": ["नाम", "मोबाइल नंबर", "ईमेल", "जन्म तिथि"],
         "recipients_or_third_parties": ["MoEngage"],
         "retention_policy": "सक्रिय सदस्यता की अवधि और उसके बाद 3 वर्ष।",
@@ -110,7 +120,9 @@
         "id": "purpose_order_fulfillment",
         "name": "ऑर्डर पूर्ति और डिलीवरी",
         "description": "आपकी खरीदारी को संसाधित करने और उत्पादों को आपके घर तक पहुँचाने के लिए।",
-        "legal_basis": "अनुबंधात्मक आवश्यकता",
+        "legal_basis": "वैध उपयोग: इस ख़रीद के लिए दी गई जानकारी (डीपीडीपी अधिनियम, धारा 7(a))",
+        "legal_basis_type": "legitimate_use",
+        "legitimate_use_clause": "7(a)",
         "data_categories_involved": ["डिलीवरी का पता", "भुगतान विवरण", "खरीद इतिहास"],
         "recipients_or_third_parties": ["Delhivery", "Razorpay"],
         "retention_policy": "टैक्स और ऑडिट उद्देश्यों के लिए 7 वर्ष का वैधानिक प्रतिधारण।",
@@ -125,6 +137,8 @@
         "name": "व्यक्तिगत अनुशंसाएं",
         "description": "आपके खरीदारी के पैटर्न का विश्लेषण करके प्रासंगिक उत्पादों का सुझाव देना और व्यक्तिगत उत्सव प्रस्ताव भेजना।",
         "legal_basis": "सहमति (डीपीडीपी अधिनियम, धारा 6(1)(a))",
+        "legal_basis_type": "consent",
+        "child_restricted": true,
         "data_categories_involved": [
           "खरीदारी की प्राथमिकताएं",
           "ब्राउज़िंग इतिहास"
@@ -152,8 +166,11 @@
     },
     "links": {
       "full_privacy_policy_text": "विस्तृत गोपनीयता नीति",
-      "terms_of_service_text": "नियम और शर्तें"
+      "terms_of_service_text": "नियम और शर्तें",
+      "withdraw_consent_url": "https://apnamart.in/privacy/consents"
     },
-    "important_note": "भारतीय कर कानूनों के अनुपालन के लिए लेनदेन डेटा 7 वर्षों तक रखा जाता है।"
+    "important_note": "भारतीय कर कानूनों के अनुपालन के लिए लेनदेन डेटा 7 वर्षों तक रखा जाता है।",
+    "withdrawal_info": "आप किसी भी समय अपनी सहमति उतनी ही आसानी से वापस ले सकते हैं जितनी आसानी से आपने दी थी: यहाँ दिए गए लिंक का उपयोग करें, या शिकायतों के लिए दिए गए संपर्क पर लिखें। सहमति वापस लेने से उससे पहले की गई प्रोसेसिंग पर कोई प्रभाव नहीं पड़ता।",
+    "board_complaint_info": "यदि आप हमारे द्वारा आपकी शिकायत के समाधान से संतुष्ट नहीं हैं, तो आप भारतीय डेटा संरक्षण बोर्ड द्वारा प्रकाशित तरीके से बोर्ड के पास शिकायत कर सकते हैं।"
   }
 }
